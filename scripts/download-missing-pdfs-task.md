@@ -24,7 +24,11 @@ when the entry itself must be corrected before any PDF could be matched to it
 (wrong entry type, an ISBN or date of another edition or format, fields that
 contradict each other). The job then stops retrying the entry and lists it for
 Pablo to correct, so say exactly which field is wrong and what the evidence
-shows.
+shows. Two differences are not contradictions when they leave no doubt
+about which edition is meant: a creator's role (a translator or editor listed
+as coauthor, an editor listed as author) and a date that differs from the
+publisher's while title, creators and ISBN agree. Go on with acquisition and
+note the difference in the reason.
 
 This run never writes the bibliography or the PDF library and never contacts
 Emacs (no `emacs-eval`, `emacsclient`, Ebib or Zotra). Ignore the skill's Emacs
