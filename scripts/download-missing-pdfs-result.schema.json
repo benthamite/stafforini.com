@@ -4,11 +4,12 @@
     "key": {"type": "string"},
     "status": {"type": "string", "enum": ["staged", "deferred", "error"]},
     "reason": {"type": "string"},
+    "category": {"type": "string", "enum": ["", "metadata"]},
     "file": {"type": "string"},
     "sha256": {"type": "string"},
     "operation_id": {"type": "string"},
     "evidence": {"type": "string"}
   },
-  "required": ["key", "status", "reason", "file", "sha256", "operation_id", "evidence"],
+  "required": ["key", "status", "reason", "category", "file", "sha256", "operation_id", "evidence"],
   "additionalProperties": false
 }

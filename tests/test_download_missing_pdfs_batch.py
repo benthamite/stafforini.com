@@ -27,7 +27,8 @@ def resolver_reply(returncode=0, stdout="", stderr=""):
     return lambda command, **kwargs: SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
-def test_plain_account_resolves_through_shared_account_file_not_emacs(tmp_path, monkeypatch):
+def test_pinned_account_resolves_through_shared_account_file_not_emacs(tmp_path, monkeypatch):
+    # Neither the session's current account nor an inherited home is consulted.
     (tmp_path / ".codex-current-account").write_text("forethought\n")
     selected = tmp_path / "configured-account"
     selected.mkdir()
@@ -38,20 +39,21 @@ def test_plain_account_resolves_through_shared_account_file_not_emacs(tmp_path, 
         return SimpleNamespace(returncode=0, stdout=f"{selected}\n", stderr="")
 
     monkeypatch.setattr(batch.subprocess, "run", resolver)
-    env = batch.agent_environment({"HOME": str(tmp_path), "CODEX_BUFFER_NAME": "parent"})
+    env = batch.agent_environment("personal", {"HOME": str(tmp_path), "CODEX_BUFFER_NAME": "parent",
+                                               "CODEX_HOME": str(tmp_path / "inherited")})
     assert env["CODEX_HOME"] == str(selected)
     assert "CODEX_BUFFER_NAME" not in env
     command = calls[0][0]
-    assert command[1:] == [str(batch.ACCOUNT_HOME), "codex", "forethought"]
+    assert command[1:] == [str(batch.ACCOUNT_HOME), "codex", "personal"]
     assert not any("emacs" in part.lower() for part in command)
     assert "CODEX_BUFFER_NAME" not in calls[0][1]["env"]
 
 
-def test_real_resolver_refuses_a_pool_selection(tmp_path):
-    (tmp_path / ".codex-current-account").write_text("epoch-pool\n")
-    with pytest.raises(ValueError, match="pool routing needs the running Emacs") as failure:
-        batch.agent_environment({"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"})
-    assert "exit 2" in str(failure.value)
+def test_job_config_pins_the_personal_account_and_budget_group():
+    config = batch.load_config()
+    assert config["codex_account"] == "personal"
+    assert config["budget_group"] == "personal"
+    assert len(config["bibliographies"]) > 1
 
 
 @pytest.mark.parametrize("stdout,stderr,expected", [
@@ -59,26 +61,17 @@ def test_real_resolver_refuses_a_pool_selection(tmp_path):
     ("", "", "no diagnostic output"),
 ])
 def test_account_resolution_retains_failure_cause(tmp_path, monkeypatch, stdout, stderr, expected):
-    (tmp_path / ".codex-current-account").write_text("x\n")
     monkeypatch.setattr(batch.subprocess, "run", resolver_reply(1, stdout, stderr))
     with pytest.raises(ValueError, match="exit 1") as failure:
-        batch.agent_environment({"HOME": str(tmp_path)})
+        batch.agent_environment("x", {"HOME": str(tmp_path)})
     assert expected in str(failure.value)
-
-
-def test_explicit_account_does_not_consult_marker_or_resolver(tmp_path, monkeypatch):
-    (tmp_path / ".codex-current-account").write_text("epoch-pool\n")
-    monkeypatch.setattr(batch.subprocess, "run", lambda *a, **kw: pytest.fail("Resolver called"))
-    env = {"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / "pinned")}
-    assert batch.agent_environment(env) == env
 
 
 @pytest.mark.parametrize("stdout", ["", "relative\n", "/nonexistent-account-home\n", "/tmp\n/tmp\n"])
 def test_account_resolution_fails_closed(tmp_path, monkeypatch, stdout):
-    (tmp_path / ".codex-current-account").write_text("forethought\n")
     monkeypatch.setattr(batch.subprocess, "run", resolver_reply(0, stdout))
     with pytest.raises(ValueError):
-        batch.agent_environment({"HOME": str(tmp_path)})
+        batch.agent_environment("personal", {"HOME": str(tmp_path)})
 
 
 @pytest.fixture
@@ -88,10 +81,16 @@ def job(tmp_path, monkeypatch):
     bib.write_text("Synthetic bibliography, never passed to a live worker.\n")
     state_dir = tmp_path / "state"
     state_dir.mkdir()
-    books = [{"key": key, "file": ""} for key in ("Alpha", "Beta", "Gamma")]
+    books = [{"key": key, "type": "book", "file": "", "bibliography": str(bib)}
+             for key in ("Alpha", "Beta", "Gamma")]
+    papers = [{"key": key, "type": "article", "file": "", "title": f"On {key}", "doi": "",
+               "author": "Doe, Jane", "language": "english", "bibliography": str(bib)}
+              for key in ("Paper1", "Paper2")]
     inspection = SimpleNamespace(
         paper_fetch=_real_adapter().paper_fetch,
-        parse_bib_books=lambda path: books,
+        papers=papers,
+        parse_bib_works=lambda path, types: [
+            work for work in books + papers if work["type"] in types],
         books_missing_pdf=lambda entries, *, include_broken: [
             entry for entry in entries
             if not entry["file"] or not Path(entry["file"]).is_file()
@@ -99,21 +98,26 @@ def job(tmp_path, monkeypatch):
         extract_pdf_path=lambda value: Path(value) if value else None,
     )
     monkeypatch.setattr(batch, "adapter", lambda: inspection)
-    monkeypatch.setattr(batch, "agent_environment", lambda: {})
-    args = SimpleNamespace(bib=bib, state_dir=state_dir, limit=1, only="",
-                           timeout=1, dry_run=False)
+    monkeypatch.setattr(batch, "agent_environment", lambda account: {})
+    monkeypatch.setattr(batch, "annas_search", lambda book, attempt: {
+        "query": book["key"], "status": "ok", "html": str(attempt / "search.html")})
+    # No test reaches the real downloader or its browser.
+    monkeypatch.setattr(batch, "paper_fetch", lambda *a, **kw: pytest.fail("paper-fetch called"))
+    config = {**batch.load_config(), "prune": False}
+    args = SimpleNamespace(bibs=[bib], state_dir=state_dir, limit=1, paper_limit=5, only="",
+                           kind="book", timeout=1, dry_run=False, config=config)
     return args, inspection, {"version": 1, "books": {}}
 
 
 def result_for(attempt, key="Alpha", status="deferred"):
     evidence = attempt / "review.md"
     evidence.write_text("Fixture evidence: no acceptable candidate found.\n")
-    return {"status": status, "key": key, "reason": "No acceptable candidate",
+    return {"status": status, "key": key, "reason": "No acceptable candidate", "category": "",
             "file": "", "sha256": "", "operation_id": "", "evidence": str(evidence)}
 
 
 def cli_args(args):
-    return ["--bib", str(args.bib), "--state-dir", str(args.state_dir),
+    return ["--bib", str(args.bibs[0]), "--state-dir", str(args.state_dir), "--kind", "book",
             "--limit", str(args.limit)]
 
 
@@ -137,17 +141,17 @@ def test_attached_history_does_not_hide_missing_disk_pdf(job, monkeypatch):
     args, inspection, state = job
     args.dry_run = True
     args.only = "Alpha"
-    book = inspection.parse_bib_books(args.bib)[0]
+    book = inspection.parse_bib_works(args.bibs[0], {"book"})[0]
     book["file"] = str(args.state_dir / "missing.pdf")
     state["books"]["Alpha"] = {"last_attempt": 1, "status": "attached"}
     selected = []
-    real_select = batch.select_books
+    real_select = batch.select_works
 
-    def select(books, state, limit, only):
+    def select(books, state, limit, only=""):
         selected.extend(real_select(books, state, limit, only))
         return selected
 
-    monkeypatch.setattr(batch, "select_books", select)
+    monkeypatch.setattr(batch, "select_works", select)
     assert batch.execute(args, inspection, state) == 0
     assert [entry["key"] for entry in selected] == ["Alpha"]
     assert not (args.state_dir / "state.json").exists()
@@ -440,17 +444,24 @@ def test_worker_uses_runtime_and_named_policy_without_legacy_override(job, monke
     assert not any("sandbox_workspace_write" in part for part in command)
     assert 'approval_policy="never"' in command
     # Only the queue directory is writable: no bibliography or library writes.
-    assert command[command.index("--add-dir") + 1] == str(args.state_dir)
-    assert command.count("--add-dir") == 1
+    # (The second directory holds paper-fetch's quota ledger.)
+    assert [command[i + 1] for i, part in enumerate(command) if part == "--add-dir"] == [
+        str(args.state_dir), str(batch.PAPER_FETCH_STATE)]
 
 
 REFUSED_ROUTE_REASONS = [
     "Browser security policy rejected Anna's Archive access. Other searched sources yielded no eligible PDF.",
-    "Required Playwright browser tools are missing, blocking Anna's Archive search. Availability remains unresolved.",
-    "paper-fetch book-candidates returned needs-browser; no other source had a PDF.",
     "Anna's Archive returned HTTP 403 (DDoS-Guard browser challenge).",
 ]
+# A missing browser is a broken tool, not a refused route: the driver runs the
+# browser step, so a worker error that names only the browser fails the run.
+MISSING_BROWSER_REASONS = [
+    "Required Playwright browser tools are missing, blocking Anna's Archive search. Availability remains unresolved.",
+    "paper-fetch book-candidates returned needs-browser; no other source had a PDF.",
+    "Chrome browser tools are unavailable, so Anna's Archive search could not run.",
+]
 SYSTEMIC_REASONS = [
+    *MISSING_BROWSER_REASONS,
     "Reconciled: the agent-guard locale bug denied every worker tool call, so nothing ran.",
     "Anna's Archive access was denied and the CLI staging lacked its secret key.",
     "Emacs was unavailable, so the browser route could not be recorded.",
@@ -561,7 +572,7 @@ def stage(attempt, book, *, copy_name="staged.pdf"):
         "selection": str(attempt / "selection.json"), "staged_file": str(copy),
         "staged_sha256": sha})
     return {"status": "staged", "key": book["key"], "reason": "Reviewed copy staged",
-            "file": str(copy), "sha256": sha, "operation_id": "", "evidence": str(evidence)}
+            "category": "", "file": str(copy), "sha256": sha, "operation_id": "", "evidence": str(evidence)}
 
 
 def staging_worker(visited):
@@ -609,8 +620,8 @@ def test_two_batches_without_a_drain_select_disjoint_books(job, monkeypatch):
 def test_drain_owned_records_are_never_selected(status):
     books = [{"key": "Alpha"}, {"key": "Beta"}]
     state = {"version": 1, "books": {"Alpha": {"last_attempt": 0, "status": status}}}
-    assert [book["key"] for book in batch.select_books(books, state, 5)] == ["Beta"]
-    assert batch.select_books(books, state, 5, only="Alpha") == []
+    assert [book["key"] for book in batch.select_works(books, state, 5)] == ["Beta"]
+    assert batch.select_works(books, state, 5, only="Alpha") == []
 
 
 def test_overlapping_drain_update_survives_batch_writes(job, monkeypatch):
@@ -717,7 +728,8 @@ def test_identity_normalizes_whitespace_and_missing_fields():
 def test_preflight_resolves_runtime_without_worker_or_writes(job, monkeypatch, capsys):
     args, inspection, state = job
     monkeypatch.setattr(batch, "run_agent", lambda *a, **kw: pytest.fail("Worker launched"))
-    monkeypatch.setattr(batch, "agent_environment", lambda: {"CODEX_HOME": "/fixture-home"})
+    monkeypatch.setattr(batch, "agent_environment", lambda account: {"CODEX_HOME": "/fixture-home"})
+    monkeypatch.setattr(batch, "paper_fetch", lambda arguments, timeout: (0, {"status": "ok", "problems": []}))
     before = sorted(path.name for path in args.state_dir.iterdir())
     assert batch.main([*cli_args(args), "--preflight"]) == 0
     report = json.loads(capsys.readouterr().out)
@@ -728,9 +740,264 @@ def test_preflight_resolves_runtime_without_worker_or_writes(job, monkeypatch, c
 def test_preflight_fails_when_the_account_cannot_be_resolved(job, monkeypatch, capsys):
     args, inspection, state = job
 
-    def unresolved():
+    def unresolved(account):
         raise ValueError("Could not resolve Codex account epoch-pool (exit 2)")
 
     monkeypatch.setattr(batch, "agent_environment", unresolved)
     assert batch.main([*cli_args(args), "--preflight"]) == 1
     assert "epoch-pool" in capsys.readouterr().err
+
+
+# --- Papers, the browser step, the fix-list and pruning ---
+
+ENGLISH = "the cat and the dog of that house with which this was from are not " * 40
+SPANISH = "el gato y los perros del barrio que por una casa con como pero más las " * 40
+
+
+def paper_tool(replies, calls):
+    """A paper-fetch double: REPLIES maps a subcommand to (code, JSON) or a callable."""
+    def tool(arguments, timeout):
+        arguments = [str(part) for part in arguments]
+        calls.append(arguments)
+        reply = replies[arguments[0]]
+        return reply(arguments) if callable(reply) else reply
+    return tool
+
+
+def fetched(arguments):
+    """An `ok` get that writes the PDF where the driver asked for it."""
+    out = Path(arguments[arguments.index("--out") + 1])
+    out.mkdir(parents=True, exist_ok=True)
+    pdf = out / (arguments[arguments.index("--name") + 1] + ".pdf")
+    pdf.write_bytes(b"%PDF-1.4 fixture")
+    return 0, {"status": "ok", "reason": "", "file": str(pdf), "browser_job": None}
+
+
+def run_papers(job, monkeypatch, replies, text=ENGLISH):
+    args, inspection, state = job
+    args.kind = "paper"
+    calls = []
+    monkeypatch.setattr(batch, "paper_fetch", paper_tool(replies, calls))
+    inspection.paper_fetch = SimpleNamespace(pdf_text=lambda path: text)
+    code = batch.execute(args, inspection, state)
+    return code, calls, batch.read_state(args.state_dir / "state.json")["books"]
+
+
+def test_paper_is_fetched_within_the_budget_group_and_staged_for_the_drain(job, monkeypatch):
+    code, calls, saved = run_papers(job, monkeypatch, {"get": fetched})
+    assert code == 0
+    command = calls[0]
+    assert command[:2] == ["get", "On Paper1"]
+    assert command[command.index("--budget-group") + 1] == "personal"
+    assert command[command.index("--author") + 1] == "Doe"
+    record = saved["Paper1"]
+    assert record["status"] == "staged" and record["kind"] == "paper"
+    attempt = Path(record["attempt"])
+    result = json.loads((attempt / "result.json").read_text())
+    pdf = Path(result["file"])
+    assert result["sha256"] == hashlib.sha256(pdf.read_bytes()).hexdigest()
+    # What the Emacs drain reads: the entry's own file, identity and language.
+    assert json.loads((attempt / "input.json").read_text())["bibliography"] == str(job[0].bibs[0])
+    selection = json.loads((attempt / "selection.json").read_text())
+    assert selection["identity"]["type"] == "article" and selection["language"] == "english"
+
+
+def test_paper_without_langid_takes_its_language_from_the_document(job, monkeypatch):
+    for paper in job[1].papers:
+        paper["language"] = ""
+    code, calls, saved = run_papers(job, monkeypatch, {"get": fetched}, text=SPANISH)
+    selection = json.loads((Path(saved["Paper1"]["attempt"]) / "selection.json").read_text())
+    assert selection["language"] == "spanish"
+
+
+def test_paper_of_undetermined_language_goes_to_the_fix_list(job, monkeypatch):
+    for paper in job[1].papers:
+        paper["language"] = ""
+    code, calls, saved = run_papers(job, monkeypatch, {"get": fetched}, text="12 34 " * 500)
+    assert code == 0
+    assert saved["Paper1"]["status"] == "deferred" and saved["Paper1"]["outcome"] == "metadata"
+    assert "Paper1" in (job[0].state_dir / "fix-list.org").read_text()
+
+
+def test_language_detection_refuses_an_unclear_text():
+    assert batch.detect_language(ENGLISH) == "english"
+    assert batch.detect_language(SPANISH) == "spanish"
+    assert batch.detect_language(ENGLISH + SPANISH) == ""
+    assert batch.detect_language("the and of") == ""
+
+
+def test_browser_job_runs_in_paper_fetchs_own_browser(job, monkeypatch):
+    def browse(arguments):
+        return 0, {"status": "ok", "jobs": [{"status": "ok", "file": fetched(
+            ["--out", arguments[arguments.index("--out") + 1], "--name", "Paper"])[1]["file"]}]}
+    replies = {"get": (2, {"status": "needs-browser", "reason": "challenge",
+                           "browser_job": {"path": "/fixture/job.json"}}),
+               "browse": browse}
+    code, calls, saved = run_papers(job, monkeypatch, replies)
+    assert code == 0
+    assert calls[1][:2] == ["browse", "/fixture/job.json"]
+    assert saved["Paper1"]["status"] == "staged"
+
+
+@pytest.mark.parametrize("status,outcome,waits", [
+    ("unavailable", "unavailable", 90), ("needs-person", "needs-person", 14),
+    ("transient", "transient", 0),
+])
+def test_paper_outcomes_are_recorded_apart_and_only_unavailable_is_a_gap(
+        job, monkeypatch, status, outcome, waits):
+    code, calls, saved = run_papers(job, monkeypatch, {"get": (4, {"status": status, "reason": "r"})})
+    assert code == 0
+    record = saved["Paper1"]
+    assert record["status"] == "deferred" and record["outcome"] == outcome
+    if waits:
+        assert record["retry_after"] == pytest.approx(time.time() + waits * 86400, abs=60)
+    else:
+        assert "retry_after" not in record
+
+
+def test_spent_quota_is_not_an_attempt_and_leaves_no_record(job, monkeypatch):
+    code, calls, saved = run_papers(job, monkeypatch, {"get": (7, {"status": "quota", "reason": "spent"})})
+    assert code == 0
+    assert saved == {}
+    assert not list(job[0].state_dir.glob("attempt-*"))
+
+
+def test_lapsed_membership_fails_the_run_without_recording_a_gap(job, monkeypatch, capsys):
+    args, inspection, state = job
+    replies = {"get": (3, {"status": "blocked", "reason": "membership lapsed"})}
+    monkeypatch.setattr(batch, "paper_fetch", paper_tool(replies, []))
+    assert batch.main([*cli_args(args), "--kind", "paper"]) == 1
+    assert "membership lapsed" in capsys.readouterr().err
+    assert batch.read_state(args.state_dir / "state.json")["books"] == {}
+
+
+def test_tool_failure_on_a_paper_fails_the_run(job, monkeypatch):
+    code, calls, saved = run_papers(job, monkeypatch, {"get": (1, {"status": "error", "reason": "bug"})})
+    assert code == 1
+    assert saved["Paper1"]["status"] == "error" and saved["Paper2"]["status"] == "error"
+
+
+def test_paper_fetch_without_json_is_a_tool_failure(monkeypatch):
+    monkeypatch.setattr(batch, "PAPER_FETCH", "/usr/bin/false")
+    with pytest.raises(RuntimeError, match="paper-fetch browse failed"):
+        batch.paper_fetch(["browse", "--preflight"], 10)
+
+
+def test_broken_browser_fails_the_run_before_the_worker_starts(job, monkeypatch, capsys):
+    args, inspection, state = job
+
+    def broken(book, attempt):
+        raise RuntimeError("paper-fetch browse failed (exit 1): Chromium did not start")
+
+    monkeypatch.setattr(batch, "annas_search", broken)
+    monkeypatch.setattr(batch, "run_agent", lambda *a, **kw: pytest.fail("Worker launched"))
+    assert batch.main(cli_args(args)) == 1
+    assert "Chromium did not start" in capsys.readouterr().err
+    assert batch.read_state(args.state_dir / "state.json")["books"]["Alpha"]["status"] == "error"
+
+
+def test_worker_input_names_the_search_page_and_budget_group(job, monkeypatch):
+    args, inspection, state = job
+    seen = []
+
+    def worker(command, prompt, attempt, timeout, env):
+        seen.append(json.loads((attempt / "input.json").read_text()))
+        batch.write_json(attempt / "result.json", result_for(attempt))
+
+    monkeypatch.setattr(batch, "run_agent", worker)
+    assert batch.execute(args, inspection, state) == 0
+    assert seen[0]["annas_search"]["status"] == "ok" and seen[0]["budget_group"] == "personal"
+
+
+def test_annas_search_uses_the_isbn_and_reports_a_captcha_as_a_limitation(tmp_path, monkeypatch):
+    calls = []
+    replies = {"browse": (0, {"status": "ok", "searches": [{"status": "needs-person"}]})}
+    monkeypatch.setattr(batch, "paper_fetch", paper_tool(replies, calls))
+    found = batch.annas_search({"key": "K", "isbn": "978-0-262-03384-8", "title": "T"}, tmp_path)
+    assert calls[0][:3] == ["browse", "--annas-search", "9780262033848"]
+    assert found["status"] == "needs-person" and found["html"] == ""
+    replies["browse"] = (0, {"status": "ok", "searches": [{"status": "error", "error": "boom"}]})
+    with pytest.raises(RuntimeError, match="search failed"):
+        batch.annas_search({"key": "K", "isbn": "", "title": "T", "author": "Doe, J."}, tmp_path)
+    assert calls[1][2] == "T Doe"
+
+
+def metadata_deferral(job, monkeypatch):
+    args, inspection, state = job
+    args.limit = 3
+
+    def worker(command, prompt, attempt, timeout, env):
+        key = json.loads((attempt / "input.json").read_text())["book"]["key"]
+        result = result_for(attempt, key)
+        if key == "Alpha":
+            result.update(category="metadata", reason="Typed as a book; the publisher lists a chapter")
+        batch.write_json(attempt / "result.json", result)
+
+    monkeypatch.setattr(batch, "run_agent", worker)
+    assert batch.execute(args, inspection, state) == 0
+    return args, inspection, state
+
+
+def test_metadata_conflict_is_listed_and_skipped_until_the_entry_changes(job, monkeypatch):
+    args, inspection, state = metadata_deferral(job, monkeypatch)
+    report = (args.state_dir / "fix-list.org").read_text()
+    assert "Alpha (book) :: Typed as a book" in report and "Beta" not in report
+    books = inspection.parse_bib_works(args.bibs[0], {"book"})
+    assert [book["key"] for book in batch.select_works(books, state, 5)] == ["Beta", "Gamma"]
+    assert [book["key"] for book in batch.select_works(books, state, 5, only="Alpha")] == ["Alpha"]
+    books[0]["title"] = "Corrected"
+    assert "Alpha" in [book["key"] for book in batch.select_works(books, state, 5)]
+    assert batch.fix_list(state, books)[1] == 0
+
+
+def test_category_is_only_valid_on_a_deferral(job):
+    args, inspection, state = job
+    attempt = args.state_dir / "attempt-x"
+    attempt.mkdir()
+    result = {**result_for(attempt, status="error"), "category": "metadata"}
+    with pytest.raises(ValueError, match="invalid category"):
+        batch.validate_result(result, {"key": "Alpha"}, attempt, inspection)
+
+
+def test_waiting_record_is_skipped_until_its_retry_time():
+    works = [{"key": "A"}, {"key": "B"}]
+    state = {"version": 1, "books": {
+        "A": {"last_attempt": 1, "status": "deferred", "outcome": "unavailable", "retry_after": 200}}}
+    assert [w["key"] for w in batch.select_works(works, state, 5, now=100)] == ["B"]
+    assert [w["key"] for w in batch.select_works(works, state, 5, now=300)] == ["B", "A"]
+
+
+def test_every_configured_bibliography_and_type_is_read_and_a_repeated_key_once(tmp_path, capsys):
+    first, second = tmp_path / "a.bib", tmp_path / "b.bib"
+    first.write_text("@book{One, title = {One}}\n@article{Two, title = {Two}}\n@movie{Film, title = {F}}\n")
+    second.write_text("@collection{Three, title = {Three}}\n@incollection{Two, title = {Again}}\n")
+    args = SimpleNamespace(bibs=[first, second], config=batch.load_config())
+    papers, books = batch.inventory(args, _real_adapter())
+    assert [(work["key"], work["bibliography"]) for work in papers] == [("Two", str(first))]
+    assert [work["key"] for work in books] == ["One", "Three"]
+    assert "Two" in capsys.readouterr().err
+
+
+def test_prune_keeps_evidence_and_what_the_drain_owns(job):
+    args, inspection, state = job
+    def attempt(name, status):
+        folder = args.state_dir / f"attempt-{name}"
+        (folder / "pages").mkdir(parents=True)
+        for file in ("book.pdf", "pages/1.png", "evidence.json", "events.jsonl"):
+            (folder / file).write_bytes(b"x" * 10)
+        if status:
+            state["books"][name] = {"last_attempt": 1, "status": status, "attempt": str(folder)}
+        return folder
+    folders = {name: attempt(name, status) for name, status in [
+        ("old", None), ("done", "attached"), ("gap", "deferred"), ("ready", "staged"),
+        ("review", "attach-error")]}
+    left = lambda name: sorted(str(p.relative_to(folders[name])) for p in folders[name].rglob("*") if p.is_file())
+    args.dry_run = True
+    assert batch.prune(args, state) == (3, 80)
+    assert left("done") == ["book.pdf", "events.jsonl", "evidence.json", "pages/1.png"]
+    args.dry_run = False
+    assert batch.prune(args, state) == (3, 80)
+    assert not folders["old"].exists()
+    assert left("done") == left("gap") == ["events.jsonl", "evidence.json"]
+    assert left("ready") == left("review") == ["book.pdf", "events.jsonl", "evidence.json", "pages/1.png"]
+    assert batch.prune(args, state) == (0, 0)

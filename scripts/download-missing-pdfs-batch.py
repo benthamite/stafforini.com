@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
-"""Run bounded, serial agent reviews for existing books missing their PDF.
+"""Acquire PDFs for existing bibliography entries that lack one.
 
-Workers acquire, review and select a PDF, then stop at `staged`: they never
-touch the bibliography or Pablo's running Emacs. Emacs attaches staged PDFs
-itself (`ebib-extras-pdf-queue-drain' in dotfiles), pulling work from this
-job's state directory; this job never calls Emacs.
+The job reads every bibliography file named in download-missing-pdfs.json and
+runs two phases, each bounded and serial:
+
+- Papers (articles, chapters): `paper-fetch get` by DOI or title, which checks
+  that the file matches the work; a job it leaves for a browser runs through
+  `paper-fetch browse`. No agent reviews them.
+- Books (books, edited volumes): one agent worker per book acquires, reviews
+  and selects a PDF. The driver runs Anna's Archive search for it beforehand,
+  because the worker's sandbox cannot launch a browser.
+
+Both stop at `staged`: nothing here touches the bibliography or Pablo's
+running Emacs. Emacs attaches staged PDFs itself (`ebib-extras-pdf-queue-drain'
+in dotfiles), pulling work from this job's state directory.
+
+paper-fetch is the only downloader. A broken tool, a missing browser or a
+lapsed membership fails the run; only its `unavailable` status records a gap.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import fcntl
 import hashlib
 import importlib.util
@@ -17,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,12 +40,38 @@ import time
 sys.dont_write_bytecode = True
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / ".local/state/download-missing-pdfs"
-DEFAULT_BIB = Path.home() / "repos/bibliography/old.bib"
+CONFIG_FILE = SCRIPT_DIR / "download-missing-pdfs.json"
+PAPER_FETCH = str(Path.home() / "repos/dotfiles/bin/paper-fetch")
+# paper-fetch's quota ledger lives here; a worker that stages a book writes it.
+PAPER_FETCH_STATE = Path.home() / ".local/state/paper-fetch"
+FIX_LIST = "fix-list.org"
+DAY = 86400
 CODEX = str(Path.home() / "repos/dotfiles/bin/codex-runtime")
 OP_SANDBOX_HELPER = Path.home() / "repos/dotfiles/bin/op_automations_sandbox.py"
 ACCOUNT_HOME = Path.home() / "repos/dotfiles/bin/agent-account-home"
 QUEUE_LIBRARY = Path.home() / "repos/dotfiles/lib/python/pdf_queue_state.py"
 IDENTITY_FIELDS = ("title", "edition", "date", "isbn", "language")
+CONFIG_TYPES = {"bibliographies": list, "book_types": list, "paper_types": list,
+                "codex_account": str, "budget_group": str, "book_limit": int,
+                "paper_limit": int, "paper_seconds": int, "run_seconds": int,
+                "retry_days": dict, "prune": bool}
+
+
+def load_config(path=CONFIG_FILE):
+    """Read the job's configuration; every key is required and typed."""
+    config = json.loads(Path(path).read_text())
+    if not isinstance(config, dict) or set(config) != set(CONFIG_TYPES):
+        raise ValueError(f"{path} must define exactly: {', '.join(sorted(CONFIG_TYPES))}")
+    for name, kind in CONFIG_TYPES.items():
+        if not isinstance(config[name], kind) or (kind is int and isinstance(config[name], bool)):
+            raise ValueError(f"{path}: {name} must be a {kind.__name__}")
+    if not config["bibliographies"] or set(config["book_types"]) & set(config["paper_types"]):
+        raise ValueError(f"{path}: name at least one bibliography, and no type twice")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", config["codex_account"]):
+        raise ValueError(f"{path}: invalid Codex account name")
+    if set(config["retry_days"]) != {"unavailable", "needs-person"}:
+        raise ValueError(f"{path}: retry_days needs unavailable and needs-person")
+    return config
 
 
 def adapter():
@@ -92,21 +132,67 @@ def write_json(path, value):
             temporary.unlink()
 
 
-def select_books(books, state, limit, only=""):
-    """Choose the least recently attempted books the drain does not own.
+def parked(record, work, now):
+    """Whether RECORD keeps WORK out of tonight's attempts.
+
+    An entry whose metadata must be corrected waits until its identity
+    changes. A confirmed gap or a step that needs a person waits until its
+    `retry_after` time.
+    """
+    if record.get("outcome") == "metadata":
+        return record.get("identity") == identity(work)
+    return record.get("retry_after", 0) > now
+
+
+def select_works(works, state, limit, only="", now=None):
+    """Choose the least recently attempted works the drain does not own.
 
     Staged, claimed (attaching) and attach-error records wait for Emacs or for
-    Pablo; acquiring them again would duplicate a reviewed PDF.
+    Pablo; acquiring them again would duplicate a reviewed PDF. Parked records
+    are skipped unless ONLY names the work.
     """
+    now = time.time() if now is None else now
     records = state["books"]
     owned = queue_state().DRAIN_OWNED
-    selected = [book for book in books if (not only or book["key"] == only)
-                and records.get(book["key"], {}).get("status") not in owned]
-    return sorted(selected, key=lambda book: (
-        records.get(book["key"], {}).get("last_attempt", 0), book["key"]))[:limit]
+    selected = [work for work in works if (not only or work["key"] == only)
+                and records.get(work["key"], {}).get("status") not in owned
+                and (only or not parked(records.get(work["key"], {}), work, now))]
+    return sorted(selected, key=lambda work: (
+        records.get(work["key"], {}).get("last_attempt", 0), work["key"]))[:limit]
 
 
-def agent_environment(environ=None):
+def inventory(args, inspection):
+    """Every configured entry that lacks a PDF, as (papers, books).
+
+    A key that recurs across bibliography files is taken from the first file
+    and reported: the ledger and the drain identify a work by its key alone.
+    """
+    config = args.config
+    kinds = {**{name: "paper" for name in config["paper_types"]},
+             **{name: "book" for name in config["book_types"]}}
+    seen, works, repeated = set(), {"paper": [], "book": []}, []
+    for bib in args.bibs:
+        entries = inspection.parse_bib_works(bib, set(kinds))
+        for work in inspection.books_missing_pdf(entries, include_broken=True):
+            if work["key"] in seen:
+                repeated.append(work["key"])
+                continue
+            seen.add(work["key"])
+            works[kinds[work.get("type") or "book"]].append(work)
+    if repeated:
+        print("Skipped keys that recur across bibliography files: " + ", ".join(sorted(repeated)),
+              file=sys.stderr)
+    return works["paper"], works["book"]
+
+
+def agent_environment(account, environ=None):
+    """The worker's environment, pinned to the Codex account named ACCOUNT.
+
+    The job belongs to one account whichever account Pablo's sessions use, so
+    neither ~/.codex-current-account nor an inherited CODEX_HOME is consulted.
+    ACCOUNT must be a plain account: pool routing needs the running Emacs,
+    which an unattended job must not consult.
+    """
     env = dict(os.environ if environ is None else environ)
     for name in list(env):
         if name.endswith("_BUFFER_NAME") or name in {
@@ -114,29 +200,23 @@ def agent_environment(environ=None):
             "CLAUDECODE", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
         }:
             env.pop(name, None)
-    # The persisted selection must name a plain account: pool routing needs
-    # the running Emacs, which an unattended job must not consult.
-    home = Path(env.get("HOME", str(Path.home())))
-    marker = home / ".codex-current-account"
-    if not env.get("CODEX_HOME") and marker.exists():
-        account = "".join(marker.read_text().split())
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", account):
-            raise ValueError("Invalid Codex account selector")
-        completed = subprocess.run(
-            [sys.executable, str(ACCOUNT_HOME), "codex", account],
-            capture_output=True, text=True, timeout=20, env=env)
-        if completed.returncode:
-            detail = completed.stderr.strip() or completed.stdout.strip() or "no diagnostic output"
-            raise ValueError(
-                f"Could not resolve Codex account {account} "
-                f"(exit {completed.returncode}): {detail[:2000]}")
-        lines = completed.stdout.splitlines()
-        if len(lines) != 1 or not lines[0]:
-            raise ValueError("Codex account has no configured home")
-        selected = Path(lines[0])
-        if not selected.is_absolute() or not selected.is_dir():
-            raise ValueError(f"Selected Codex account directory is missing: {selected}")
-        env["CODEX_HOME"] = str(selected)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", account):
+        raise ValueError("Invalid Codex account selector")
+    completed = subprocess.run(
+        [sys.executable, str(ACCOUNT_HOME), "codex", account],
+        capture_output=True, text=True, timeout=20, env=env)
+    if completed.returncode:
+        detail = completed.stderr.strip() or completed.stdout.strip() or "no diagnostic output"
+        raise ValueError(
+            f"Could not resolve Codex account {account} "
+            f"(exit {completed.returncode}): {detail[:2000]}")
+    lines = completed.stdout.splitlines()
+    if len(lines) != 1 or not lines[0]:
+        raise ValueError("Codex account has no configured home")
+    selected = Path(lines[0])
+    if not selected.is_absolute() or not selected.is_dir():
+        raise ValueError(f"Selected Codex account directory is missing: {selected}")
+    env["CODEX_HOME"] = str(selected)
     return env
 
 
@@ -213,7 +293,7 @@ def identity(book):
     in the meantime is not given a PDF reviewed for different metadata.
     """
     fields = {name: " ".join(str(book.get(name) or "").split()) for name in IDENTITY_FIELDS}
-    return {"key": book["key"], "type": "book", **fields}
+    return {"key": book["key"], "type": book.get("type") or "book", **fields}
 
 
 def validate_review(result, attempt, inspection, book):
@@ -260,17 +340,23 @@ def validate_review(result, attempt, inspection, book):
 
 
 # The task prompt separates per-book outcomes from systemic failures, but
-# workers blur them, so the driver applies the rule to the reason. A refused or
-# challenged acquisition route is a deferral, so one book cannot stop the
-# queue. A reason naming a systemic failure (credentials, Emacs, a crash, the
-# runtime, the agent's own guard or sandbox) is an error even when the worker
-# said "deferred", so a broken credential path fails the job visibly. A reason
-# naming both is an error. Systemic terms are phrased narrowly enough that
-# bibliographic text such as "Sidney Hook" or "The Crash of 1929" does not match.
+# workers blur them, so the driver applies the rule to the reason. A refused
+# acquisition route is a deferral, so one book cannot stop the queue. A missing
+# or challenged browser is not such a route: the driver runs the browser step
+# itself and fails the run when it breaks, so a worker error that only names
+# the browser stays an error. A reason naming a systemic failure (credentials,
+# Emacs, a crash, the runtime, the agent's own guard or sandbox) is an error
+# even when the worker said "deferred", so a broken credential path fails the
+# job visibly. A reason naming both is an error. Systemic terms are phrased
+# narrowly enough that bibliographic text such as "Sidney Hook" or "The Crash
+# of 1929" does not match.
 ROUTE_REFUSAL_RE = re.compile(
-    r"security policy|browser policy|access (?:was )?(?:denied|refused|rejected|blocked)"
-    r"|(?:denied|refused|rejected|blocked)\b[^.]*\baccess|needs-browser|browser challenge|ddos-guard"
-    r"|http 403|required approval|approval forbidden|browser (?:tools|access|route)", re.I)
+    r"security policy|access (?:was )?(?:denied|refused|rejected|blocked)"
+    r"|(?:denied|refused|rejected|blocked)\b[^.]*\baccess"
+    r"|http 403|required approval|approval forbidden", re.I)
+# What a worker may say about a deferral: the entry itself must be corrected
+# before any PDF can be matched to it (`metadata`), or nothing in particular.
+WORKER_CATEGORIES = {"", "metadata"}
 SYSTEMIC_FAILURE_RE = re.compile(
     r"credential|secret key|member key|api key|authentication|1password|\bemacs\b|traceback"
     r"|\bcrashed\b|\b(?:import|worker|agent|process|helper|tool|hook) crash|runtime|agent-guard"
@@ -290,7 +376,7 @@ def outcome_status(result):
 
 
 def validate_result(result, book, attempt, inspection):
-    fields = {"status", "key", "reason", "file", "sha256", "operation_id", "evidence"}
+    fields = {"status", "key", "reason", "category", "file", "sha256", "operation_id", "evidence"}
     if (not isinstance(result, dict) or set(result) != fields
             or any(not isinstance(result[field], str) for field in fields)):
         raise ValueError("Agent result has invalid fields")
@@ -298,6 +384,9 @@ def validate_result(result, book, attempt, inspection):
         raise ValueError("Agent result has wrong key or status")
     if not result["reason"].strip():
         raise ValueError("Agent result requires an explicit reason")
+    if result["category"] not in WORKER_CATEGORIES or (
+            result["category"] and result["status"] != "deferred"):
+        raise ValueError("Agent result has an invalid category")
     evidence = Path(result["evidence"])
     if not evidence.is_absolute() or not evidence.resolve().is_relative_to(attempt.resolve()) or not evidence.is_file():
         raise ValueError("Agent evidence must be a real file inside this attempt")
@@ -356,7 +445,8 @@ def attempt_never_acted(record):
     return failed
 
 
-def execute(args, inspection, state):
+def recover(args, state):
+    """Settle records a previous batch left `running`, before any new attempt."""
     # A turn that failed before acting must not block every later batch. The
     # released book returns to the front of the queue as unattempted.
     released = [key for key, record in state["books"].items()
@@ -392,31 +482,228 @@ def execute(args, inspection, state):
                   or (record.get("status") in {"error", "deferred"} and record.get("operation_id"))]
     if unfinished:
         raise RuntimeError("Incomplete prior attempt; reconcile evidence and pending Ebib operations before retry: " + ", ".join(unfinished))
-    books = inspection.books_missing_pdf(inspection.parse_bib_books(args.bib), include_broken=True)
-    queue = select_books(books, state, args.limit, args.only)
-    if args.dry_run:
-        print(json.dumps({"books": queue}, indent=2))
-        return 0
-    env = agent_environment()
+
+
+def paper_fetch(arguments, timeout):
+    """Run one paper-fetch command that prints JSON; return (exit code, JSON).
+
+    Output that is not a JSON object means the tool itself failed (a missing
+    runtime, a browser that cannot start), which is never a per-work outcome.
+    """
+    completed = subprocess.run([PAPER_FETCH, *map(str, arguments)], capture_output=True,
+                               text=True, timeout=timeout)
+    try:
+        outcome = json.loads(completed.stdout)
+    except ValueError:
+        outcome = None
+    if not isinstance(outcome, dict):
+        detail = (completed.stderr.strip() or completed.stdout.strip() or "no output")[-1500:]
+        raise RuntimeError(f"paper-fetch {arguments[0]} failed (exit {completed.returncode}): {detail}")
+    return completed.returncode, outcome
+
+
+def plain(value):
+    """A BibTeX field value as plain text."""
+    return " ".join(str(value or "").replace("{", "").replace("}", "").split())
+
+
+def first_surname(author):
+    """The first author's surname from a BibTeX name list, or an empty string."""
+    first = re.split(r"\s+and\s+", plain(author))[0]
+    if "," in first:
+        return first.split(",")[0].strip()
+    return first.split()[-1] if first.split() else ""
+
+
+# Function words that mark each language and are rare in the others. Only
+# languages listed here can be detected; any other entry needs its langid set.
+LANGUAGE_WORDS = {
+    "english": "the and of that with which this from are was have not".split(),
+    "spanish": "el los las del y que por una con como pero más".split(),
+    "french": "le les des et est dans une pour qui du pas sur avec".split(),
+    "german": "der die und das ist nicht den von zu mit sich auf".split(),
+    "italian": "il di che è per non della gli sono nel alla anche".split(),
+    "portuguese": "do da dos das em não uma os são pelo ao também".split(),
+}
+
+
+def detect_language(text):
+    """The langid of TEXT when its function words settle it clearly, else ''."""
+    words = re.findall(r"[^\W\d_]+", text.lower())[:30000]
+    if len(words) < 300:
+        return ""
+    counts = collections.Counter(words)
+    scores = sorted(((sum(counts[word] for word in marks), name)
+                     for name, marks in LANGUAGE_WORDS.items()), reverse=True)
+    (best, name), (second, _) = scores[0], scores[1]
+    return name if best >= 0.06 * len(words) and best >= 1.5 * second else ""
+
+
+def paper_outcome(args, inspection, paper, attempt):
+    """Fetch PAPER into ATTEMPT; return (tool status, reason, file).
+
+    A job paper-fetch leaves for a browser, including the slow copy offered
+    when the fast downloads are spent, runs at once in its own browser.
+    """
+    download = attempt / "download"
+    doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", plain(paper.get("doi")), flags=re.I)
+    command = ["get", doi or plain(paper["title"]), "--out", download, "--jobs", attempt / "jobs",
+               "--name", paper["key"], "--budget-group", args.config["budget_group"], "--json"]
+    surname = first_surname(paper.get("author"))
+    if not doi and surname:
+        command += ["--author", surname]
+    _, outcome = paper_fetch(command, 600)
+    write_json(attempt / "get.json", outcome)
+    status, reason, file = outcome.get("status"), outcome.get("reason") or "", outcome.get("file") or ""
+    job = (outcome.get("browser_job") or {}).get("path")
+    if status in {"needs-browser", "quota"} and job:
+        _, report = paper_fetch(["browse", job, "--out", download, "--name", paper["key"],
+                                 "--lock-wait", 600, "--json"], 1500)
+        write_json(attempt / "browse.json", report)
+        entries = report.get("jobs") or []
+        if entries:
+            status, file = entries[0].get("status"), entries[0].get("file") or ""
+            reason = f"Browser job: {status}" + (f"; before it, {reason}" if reason else "")
+        elif status == "needs-browser":
+            status, reason = "transient", report.get("message") or "The browser job did not run"
+    return status, reason or str(status), file
+
+
+def stage_paper(inspection, paper, attempt, file, reason):
+    """Write the files the Emacs drain reads for a fetched PAPER.
+
+    Return the result, or None when the document's language is unknown: the
+    drain attaches only a PDF whose language is settled.
+    """
+    pdf = Path(file)
+    language = plain(paper.get("language")).lower()
+    if not language:
+        language = detect_language(inspection.paper_fetch.pdf_text(pdf))
+    if not language:
+        return None
+    with pdf.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    write_json(attempt / "selection.json", {"status": "ok", "identity": identity(paper),
+                                            "language": language})
+    result = {"status": "staged", "key": paper["key"], "reason": reason, "category": "",
+              "file": str(pdf), "sha256": digest, "operation_id": "",
+              "evidence": str(attempt / "get.json")}
+    write_json(attempt / "result.json", result)
+    return result
+
+
+def fetch_papers(args, inspection, state, papers, deadline):
+    """Fetch each of PAPERS; return 1 when the tool failed on any of them."""
+    retry_days = args.config["retry_days"]
+    failures = 0
+    for paper in papers:
+        if time.time() >= deadline:
+            print("Paper phase stopped at its time limit", file=sys.stderr)
+            break
+        key = paper["key"]
+        previous = state["books"].get(key)
+        attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=args.state_dir))
+        write_json(attempt / "input.json", {"entry": paper, "identity": identity(paper),
+                                            "bibliography": paper["bibliography"],
+                                            "attempt": str(attempt)})
+        record = {"last_attempt": time.time(), "status": "running", "attempt": str(attempt),
+                  "kind": "paper"}
+        save_record(args, state, key, record)
+        try:
+            status, reason, file = paper_outcome(args, inspection, paper, attempt)
+        except Exception as exc:
+            record.update(status="error", reason=f"paper-fetch failed: {exc}"[:2000])
+            save_record(args, state, key, record)
+            raise
+        if status in {"blocked", "quota"}:
+            # Not an attempt at this paper: it keeps its place in the queue.
+            save_record(args, state, key, previous)
+            shutil.rmtree(attempt)
+            if status == "blocked":
+                raise RuntimeError(f"paper-fetch is blocked and needs Pablo: {reason}")
+            print(json.dumps({"key": key, "status": "quota", "reason": reason}), flush=True)
+            continue
+        record["reason"] = reason
+        if status == "ok" and file:
+            if stage_paper(inspection, paper, attempt, file, reason):
+                record.update(status="staged", operation_id="")
+            else:
+                record.update(status="deferred", outcome="metadata", identity=identity(paper),
+                              reason="A verified PDF was fetched, but its language could not be "
+                                     "determined; set the entry's langid")
+        elif status in {"unavailable", "mismatch", "no-downloads"}:
+            record.update(status="deferred", outcome="unavailable",
+                          retry_after=time.time() + retry_days["unavailable"] * DAY)
+        elif status == "needs-person":
+            record.update(status="deferred", outcome="needs-person",
+                          retry_after=time.time() + retry_days["needs-person"] * DAY)
+        elif status in {"transient", "needs-browser"}:
+            record.update(status="deferred", outcome="transient")
+        else:
+            record.update(status="error", reason=f"paper-fetch reported {status}: {reason}"[:2000])
+            failures += 1
+        save_record(args, state, key, record)
+        print(json.dumps({"key": key, "kind": "paper", "status": record["status"],
+                          "outcome": record.get("outcome", ""), "reason": record["reason"]}),
+              flush=True)
+        if failures >= 3:
+            print("Paper phase stopped after three tool failures", file=sys.stderr)
+            break
+    return 1 if failures else 0
+
+
+def annas_search(book, attempt):
+    """Save Anna's Archive search page for BOOK in paper-fetch's own browser.
+
+    The worker's sandbox cannot launch a browser, so the driver runs this step
+    and names the page and its exact query in the worker's input. A browser
+    that cannot run raises, which fails the batch. A CAPTCHA or a slow site is
+    this book's limitation and is passed on as such.
+    """
+    isbn = re.sub(r"[^0-9Xx]", "", plain(book.get("isbn")).split(",")[0].split(" ")[0])
+    query = isbn or " ".join(filter(None, (plain(book.get("title")), first_surname(book.get("author")))))
+    _, report = paper_fetch(["browse", "--annas-search", query, "--out", attempt / "annas-search",
+                             "--lock-wait", 600, "--json"], 900)
+    searches = report.get("searches") or []
+    entry = searches[0] if searches else {"status": report.get("status") or "transient"}
+    if searches and entry.get("status") not in {"ok", "needs-person", "transient", "quota"}:
+        raise RuntimeError(f"Anna's Archive search failed in the browser: {json.dumps(entry)[:1000]}")
+    return {"query": query, "status": entry.get("status") if searches else "transient",
+            "html": entry.get("file") or "", "results": entry.get("results"),
+            "incomplete": entry.get("incomplete")}
+
+
+def review_books(args, inspection, state, books, deadline):
+    """Run one worker per book; stop at the first error."""
+    env = agent_environment(args.config["codex_account"])
     permission_flags = worker_permission_flags()
     template = (SCRIPT_DIR / "download-missing-pdfs-task.md").read_text()
-    for book in queue:
+    for book in books:
+        if time.time() >= deadline:
+            print("Book phase stopped at the run's time limit", file=sys.stderr)
+            break
         attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=args.state_dir))
-        write_json(attempt / "input.json", {"book": book, "identity": identity(book),
-                                            "bibliography": str(args.bib), "attempt": str(attempt)})
-        record = {"last_attempt": time.time(), "status": "running", "attempt": str(attempt)}
+        record = {"last_attempt": time.time(), "status": "running", "attempt": str(attempt),
+                  "kind": "book"}
         save_record(args, state, book["key"], record)
         prompt = template + "\n\nRead the exact job input at: " + str(attempt / "input.json") + "\n"
-        (attempt / "prompt.md").write_text(prompt)
-        # The worker writes only its attempt directory: attachment, and with it
-        # every bibliography and library write, belongs to the Emacs drain.
+        # The worker writes only its attempt directory and paper-fetch's quota
+        # ledger: attachment, and with it every bibliography and library
+        # write, belongs to the Emacs drain.
         command = [CODEX, "exec", *permission_flags, "-c", 'approval_policy="never"',
                    "--skip-git-repo-check",
                    "--cd", str(attempt), "--add-dir", str(args.state_dir),
+                   "--add-dir", str(PAPER_FETCH_STATE),
                    "--json", "--output-schema", str(SCRIPT_DIR / "download-missing-pdfs-result.schema.json"),
                    "--output-last-message", str(attempt / "result.json"), "-"]
         result = None
         try:
+            write_json(attempt / "input.json", {
+                "book": book, "identity": identity(book),
+                "bibliography": book.get("bibliography") or str(args.bibs[0]),
+                "attempt": str(attempt), "budget_group": args.config["budget_group"],
+                "annas_search": annas_search(book, attempt)})
+            (attempt / "prompt.md").write_text(prompt)
             run_agent(command, prompt, attempt, args.timeout, env)
             result = json.loads((attempt / "result.json").read_text())
             validate_result(result, book, attempt, inspection)
@@ -440,6 +727,8 @@ def execute(args, inspection, state):
             record["worker_status"] = result["status"]
             result = {**result, "status": status, "worker_status": record["worker_status"]}
         record.update(status=status, reason=result["reason"], operation_id=result["operation_id"])
+        if status == "deferred" and result["category"] == "metadata":
+            record.update(outcome="metadata", identity=identity(book))
         save_record(args, state, book["key"], record)
         print(json.dumps(result), flush=True)
         if result["status"] == "error":
@@ -447,25 +736,123 @@ def execute(args, inspection, state):
     return 0
 
 
+def fix_list(state, works):
+    """The entries whose metadata must be corrected, as Org text.
+
+    Only records whose entry is still unchanged and still lacks its PDF.
+    """
+    by_file = collections.defaultdict(list)
+    for work in works:
+        record = state["books"].get(work["key"], {})
+        if record.get("outcome") == "metadata" and record.get("identity") == identity(work):
+            by_file[work.get("bibliography", "")].append((work, record))
+    lines = ["#+title: Bibliography entries to correct before a PDF can be attached", "",
+             "The nightly PDF job skips each entry below until the entry changes.", ""]
+    for bib in sorted(by_file):
+        lines.append(f"* {Path(bib).name} ({len(by_file[bib])})")
+        for work, record in sorted(by_file[bib], key=lambda pair: pair[0]["key"]):
+            lines.append(f"- {work['key']} ({work.get('type') or 'book'}) :: {plain(record.get('reason'))}")
+        lines.append("")
+    return "\n".join(lines), sum(map(len, by_file.values()))
+
+
+# Small text files are the retained evidence of a closed attempt.
+EVIDENCE_SUFFIXES = {".json", ".jsonl", ".md", ".log", ".txt"}
+
+
+def prune(args, state):
+    """Free the space of attempts that no longer need their files.
+
+    An attempt no record names was superseded by a later one and goes whole.
+    An attached, deferred or failed attempt keeps its evidence text and loses
+    its PDFs and rendered pages. Attempts the drain owns are left alone.
+    Return (attempts touched, bytes freed); with --dry-run nothing is removed.
+    """
+    statuses = {Path(record["attempt"]).name: record.get("status")
+                for record in state["books"].values() if isinstance(record.get("attempt"), str)}
+    touched = freed = 0
+    for attempt in sorted(args.state_dir.glob("attempt-*")):
+        if not attempt.is_dir() or attempt.is_symlink():
+            continue
+        status = statuses.get(attempt.name)
+        if status is None:
+            doomed = [attempt]
+        elif status in {"attached", "deferred", "error"}:
+            doomed = [path for path in attempt.rglob("*")
+                      if path.is_file() and not path.is_symlink()
+                      and path.suffix.lower() not in EVIDENCE_SUFFIXES]
+        else:
+            continue
+        size = sum(path.stat().st_size for item in doomed
+                   for path in ([item] if item.is_file() else item.rglob("*"))
+                   if path.is_file() and not path.is_symlink())
+        if not doomed:
+            continue
+        touched, freed = touched + 1, freed + size
+        if args.dry_run:
+            continue
+        for item in doomed:
+            shutil.rmtree(item) if item.is_dir() else item.unlink()
+    return touched, freed
+
+
+def execute(args, inspection, state):
+    recover(args, state)
+    papers, books = inventory(args, inspection)
+    paper_queue = [] if args.kind == "book" else select_works(
+        papers, state, args.paper_limit, args.only)
+    book_queue = [] if args.kind == "paper" else select_works(books, state, args.limit, args.only)
+    if args.dry_run:
+        touched, freed = prune(args, state)
+        print(json.dumps({"papers": paper_queue, "books": book_queue,
+                          "fix_list": fix_list(state, papers + books)[1],
+                          "prune": {"attempts": touched, "megabytes": round(freed / 1e6)}}, indent=2))
+        return 0
+    start = time.time()
+    code = 0
+    try:
+        code = fetch_papers(args, inspection, state, paper_queue,
+                            start + args.config["paper_seconds"])
+        code = max(code, review_books(args, inspection, state, book_queue,
+                                      start + args.config["run_seconds"]))
+    finally:
+        # The report and the cleanup describe the ledger as the run left it,
+        # including a run that failed.
+        text, count = fix_list(state, papers + books)
+        (args.state_dir / FIX_LIST).write_text(text)
+        print(f"Entries to correct: {count} ({args.state_dir / FIX_LIST})", file=sys.stderr)
+        if args.config["prune"]:
+            touched, freed = prune(args, state)
+            print(f"Pruned {touched} attempts, {round(freed / 1e6)} MB", file=sys.stderr)
+    return code
+
+
 def preflight(args):
     """Resolve everything a run needs without starting a worker or writing.
 
-    Imports the inventory and paper-fetch modules, reads the bibliography and
-    ledger, resolves the Codex account home and runtime, and composes the
-    worker's sandbox policy. Exit 0 when ready.
+    Imports the inventory and paper-fetch modules, reads the bibliographies
+    and ledger, resolves the pinned Codex account and runtime, composes the
+    worker's sandbox policy and asks paper-fetch whether its own browser is
+    installed. Exit 0 when ready.
     """
     inspection = adapter()
-    books = inspection.books_missing_pdf(inspection.parse_bib_books(args.bib), include_broken=True)
+    papers, books = inventory(args, inspection)
     state = read_state(args.state_dir / "state.json")
-    env = agent_environment()
-    if not os.access(CODEX, os.X_OK):
-        raise ValueError(f"Codex runtime is not executable: {CODEX}")
+    env = agent_environment(args.config["codex_account"])
+    for program in (CODEX, PAPER_FETCH):
+        if not os.access(program, os.X_OK):
+            raise ValueError(f"Not executable: {program}")
+    code, browser = paper_fetch(["browse", "--preflight"], 30)
+    if code:
+        raise ValueError(f"paper-fetch's browser is not ready: {browser.get('problems')}")
     worker_permission_flags()
     for name in ("download-missing-pdfs-task.md", "download-missing-pdfs-result.schema.json"):
         if not (SCRIPT_DIR / name).is_file():
             raise ValueError(f"Missing worker input: {SCRIPT_DIR / name}")
-    print(json.dumps({"ready": True, "missing_books": len(books),
-                      "eligible_books": len(select_books(books, state, len(books) or 1)),
+    print(json.dumps({"ready": True, "bibliographies": [str(bib) for bib in args.bibs],
+                      "missing_papers": len(papers), "missing_books": len(books),
+                      "eligible_papers": len(select_works(papers, state, len(papers) or 1)),
+                      "eligible_books": len(select_works(books, state, len(books) or 1)),
                       "codex_home": env.get("CODEX_HOME", ""),
                       "python": sys.executable}))
     return 0
@@ -473,18 +860,31 @@ def preflight(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bib", type=Path, default=DEFAULT_BIB)
+    parser.add_argument("--config", type=Path, default=CONFIG_FILE)
+    parser.add_argument("--bib", type=Path, action="append",
+                        help="read this bibliography file, not the configured ones (repeatable)")
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
-    parser.add_argument("--limit", type=int, default=5)
+    parser.add_argument("--limit", type=int, help="books per run (default: the config's book_limit)")
+    parser.add_argument("--paper-limit", type=int,
+                        help="papers per run (default: the config's paper_limit)")
+    parser.add_argument("--kind", choices=("all", "paper", "book"), default="all")
     parser.add_argument("--only", default="")
     parser.add_argument("--timeout", type=float, default=1200)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--preflight", action="store_true",
                         help="check the runtime without starting a worker or writing state")
     args = parser.parse_args(argv)
-    if args.limit < 1 or args.timeout <= 0:
-        parser.error("--limit and --timeout must be positive")
-    args.bib = args.bib.expanduser().resolve()
+    try:
+        args.config = load_config(args.config)
+    except (OSError, ValueError) as exc:
+        print(f"PDF batch failed: {exc}", file=sys.stderr)
+        return 1
+    args.limit = args.config["book_limit"] if args.limit is None else args.limit
+    args.paper_limit = args.config["paper_limit"] if args.paper_limit is None else args.paper_limit
+    if args.limit < 1 or args.paper_limit < 1 or args.timeout <= 0:
+        parser.error("--limit, --paper-limit and --timeout must be positive")
+    args.bibs = [Path(bib).expanduser().resolve()
+                 for bib in (args.bib or args.config["bibliographies"])]
     args.state_dir = args.state_dir.expanduser().resolve()
     if args.state_dir.is_relative_to((Path.home() / "My Drive").resolve()):
         parser.error("--state-dir must be outside Google Drive")

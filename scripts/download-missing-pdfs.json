@@ -1,0 +1,17 @@
+{
+  "bibliographies": [
+    "~/repos/bibliography/new.bib",
+    "~/repos/bibliography/old.bib",
+    "~/repos/bibliography/migration.bib"
+  ],
+  "book_types": ["book", "collection"],
+  "paper_types": ["article", "incollection", "inbook", "inproceedings"],
+  "codex_account": "personal",
+  "budget_group": "personal",
+  "book_limit": 5,
+  "paper_limit": 30,
+  "paper_seconds": 1500,
+  "run_seconds": 5200,
+  "retry_days": {"unavailable": 90, "needs-person": 14},
+  "prune": false
+}
