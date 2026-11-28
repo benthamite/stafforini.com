@@ -54,7 +54,7 @@ IDENTITY_FIELDS = ("title", "edition", "date", "isbn", "language")
 CONFIG_TYPES = {"bibliographies": list, "book_types": list, "paper_types": list,
                 "codex_account": str, "budget_group": str, "book_limit": int,
                 "paper_limit": int, "paper_seconds": int, "run_seconds": int,
-                "retry_days": dict, "prune": bool}
+                "retry_days": dict, "prune": bool, "library": str}
 
 
 def load_config(path=CONFIG_FILE):
@@ -136,9 +136,13 @@ def parked(record, work, now):
     """Whether RECORD keeps WORK out of tonight's attempts.
 
     An entry whose metadata must be corrected waits until its identity
-    changes. A confirmed gap or a step that needs a person waits until its
+    changes. So does an entry with no working PDF link while a PDF named for
+    it already sits in the library: acquiring another copy would collide with
+    that file at attachment, and whether it belongs there is Pablo's call. A confirmed gap or a step that needs a person waits until its
     `retry_after` time.
     """
+    if work.get("library_pdf"):
+        return True
     if record.get("outcome") == "metadata":
         return record.get("identity") == identity(work)
     return record.get("retry_after", 0) > now
@@ -161,6 +165,16 @@ def select_works(works, state, limit, only="", now=None):
         records.get(work["key"], {}).get("last_attempt", 0), work["key"]))[:limit]
 
 
+def library_pdf(work, inspection, library):
+    """The PDF already in LIBRARY under WORK's key or its broken link's name, or ''."""
+    folder = Path(library).expanduser()
+    linked = inspection.extract_pdf_path(work.get("file") or "")
+    for name in (f"{work['key']}.pdf", linked.name if linked else ""):
+        if name and (folder / name).is_file():
+            return str(folder / name)
+    return ""
+
+
 def inventory(args, inspection):
     """Every configured entry that lacks a PDF, as (papers, books).
 
@@ -178,6 +192,7 @@ def inventory(args, inspection):
                 repeated.append(work["key"])
                 continue
             seen.add(work["key"])
+            work["library_pdf"] = library_pdf(work, inspection, config["library"])
             works[kinds[work.get("type") or "book"]].append(work)
     if repeated:
         print("Skipped keys that recur across bibliography files: " + ", ".join(sorted(repeated)),
@@ -744,7 +759,11 @@ def fix_list(state, works):
     by_file = collections.defaultdict(list)
     for work in works:
         record = state["books"].get(work["key"], {})
-        if record.get("outcome") == "metadata" and record.get("identity") == identity(work):
+        if work.get("library_pdf"):
+            by_file[work.get("bibliography", "")].append((work, {
+                "reason": f"The entry links no existing PDF, but the library already holds "
+                          f"{work['library_pdf']}: link it or remove it"}))
+        elif record.get("outcome") == "metadata" and record.get("identity") == identity(work):
             by_file[work.get("bibliography", "")].append((work, record))
     lines = ["#+title: Bibliography entries to correct before a PDF can be attached", "",
              "The nightly PDF job skips each entry below until the entry changes.", ""]

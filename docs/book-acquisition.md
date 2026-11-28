@@ -49,7 +49,10 @@ attempt. A lapsed membership (`blocked`), a tool error or a browser that cannot
 run fails the run, so the launchd audit reports it. An entry whose metadata
 must be corrected before a PDF can be matched (the worker's `metadata`
 category, or a paper whose language cannot be determined) is skipped until the
-entry changes, and is listed in `fix-list.org` in the state directory.
+entry changes, and is listed in `fix-list.org` in the state directory. So is
+an entry that links no existing PDF while the library already holds a PDF
+under its key or its broken link's file name: fetching another copy would
+collide with that file when Emacs attaches it.
 
 Unattempted entries precede the least recently attempted, so an unavailable
 work does not monopolize subsequent nights. `--limit`, `--paper-limit`,

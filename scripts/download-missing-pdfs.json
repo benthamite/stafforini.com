@@ -13,5 +13,6 @@
   "paper_seconds": 1500,
   "run_seconds": 5200,
   "retry_days": {"unavailable": 90, "needs-person": 14},
+  "library": "~/My Drive/library-pdf",
   "prune": false
 }

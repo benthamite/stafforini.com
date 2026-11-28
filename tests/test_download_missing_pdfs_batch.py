@@ -1001,3 +1001,19 @@ def test_prune_keeps_evidence_and_what_the_drain_owns(job):
     assert left("done") == left("gap") == ["events.jsonl", "evidence.json"]
     assert left("ready") == left("review") == ["book.pdf", "events.jsonl", "evidence.json", "pages/1.png"]
     assert batch.prune(args, state) == (0, 0)
+
+
+def test_entry_with_an_unlinked_library_pdf_is_listed_not_acquired(tmp_path, capsys):
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "One.pdf").write_bytes(b"%PDF-")
+    (library / "renamed.pdf").write_bytes(b"%PDF-")
+    bib = tmp_path / "a.bib"
+    bib.write_text("@book{One, title = {One}}\n@book{Two, title = {Two}, file = {old drive/renamed.pdf}}\n"
+                   "@book{Three, title = {Three}}\n")
+    args = SimpleNamespace(bibs=[bib], config={**batch.load_config(), "library": str(library)})
+    papers, books = batch.inventory(args, _real_adapter())
+    state = {"version": 1, "books": {}}
+    assert [book["key"] for book in batch.select_works(books, state, 5)] == ["Three"]
+    text, count = batch.fix_list(state, books)
+    assert count == 2 and str(library / "renamed.pdf") in text and "Three" not in text
