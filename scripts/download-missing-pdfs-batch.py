@@ -688,6 +688,25 @@ def annas_search(book, attempt):
             "incomplete": entry.get("incomplete")}
 
 
+def keep_member_key_cached(seconds):
+    """Let a sandboxed worker read the Anna's Archive key for SECONDS.
+
+    paper-fetch reads that key through the credential cache. A read of an
+    expired entry writes the cache, which the worker's sandbox forbids, so the
+    worker's download fails and the run with it (1 Dec 2026). The driver, which
+    is not sandboxed, has paper-fetch refresh an entry that would expire while
+    the worker runs. A failure here is only reported: a book that needs no
+    member download is unaffected, and one that does still fails visibly.
+    """
+    try:
+        code, report = paper_fetch(["annas-key", "--cached-for", int(seconds)], 60)
+        problem = report.get("reason") or f"exit {code}" if code else ""
+    except Exception as exc:
+        problem = str(exc)
+    if problem:
+        print(f"Anna's Archive key may be unreadable in the worker: {problem[:500]}", file=sys.stderr)
+
+
 def review_books(args, inspection, state, books, deadline):
     """Run one worker per book; stop at the first error."""
     env = agent_environment(args.config["codex_account"])
@@ -719,6 +738,7 @@ def review_books(args, inspection, state, books, deadline):
                 "attempt": str(attempt), "budget_group": args.config["budget_group"],
                 "annas_search": annas_search(book, attempt)})
             (attempt / "prompt.md").write_text(prompt)
+            keep_member_key_cached(args.timeout + 600)
             run_agent(command, prompt, attempt, args.timeout, env)
             result = json.loads((attempt / "result.json").read_text())
             validate_result(result, book, attempt, inspection)

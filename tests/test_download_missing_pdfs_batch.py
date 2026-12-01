@@ -101,6 +101,7 @@ def job(tmp_path, monkeypatch):
     monkeypatch.setattr(batch, "agent_environment", lambda account: {})
     monkeypatch.setattr(batch, "annas_search", lambda book, attempt: {
         "query": book["key"], "status": "ok", "html": str(attempt / "search.html")})
+    monkeypatch.setattr(batch, "keep_member_key_cached", lambda seconds: None)
     # No test reaches the real downloader or its browser.
     monkeypatch.setattr(batch, "paper_fetch", lambda *a, **kw: pytest.fail("paper-fetch called"))
     config = {**batch.load_config(), "prune": False}
@@ -907,6 +908,38 @@ def test_worker_input_names_the_search_page_and_budget_group(job, monkeypatch):
     monkeypatch.setattr(batch, "run_agent", worker)
     assert batch.execute(args, inspection, state) == 0
     assert seen[0]["annas_search"]["status"] == "ok" and seen[0]["budget_group"] == "personal"
+
+
+def test_member_key_is_kept_cached_for_each_sandboxed_worker(job, monkeypatch):
+    args, inspection, state = job
+    order = []
+    monkeypatch.setattr(batch, "keep_member_key_cached", lambda seconds: order.append(seconds))
+
+    def worker(command, prompt, attempt, timeout, env):
+        order.append("worker")
+        batch.write_json(attempt / "result.json", result_for(attempt))
+
+    monkeypatch.setattr(batch, "run_agent", worker)
+    assert batch.execute(args, inspection, state) == 0
+    assert order == [args.timeout + 600, "worker"]
+
+
+@pytest.mark.parametrize("reply", [
+    lambda arguments, timeout: (8, {"status": "transient", "reason": "member key read failed (rate limit)"}),
+    lambda arguments, timeout: (_ for _ in ()).throw(RuntimeError("paper-fetch annas-key failed (exit 2)")),
+])
+def test_unreadable_member_key_is_reported_without_stopping_the_book(monkeypatch, capsys, reply):
+    monkeypatch.setattr(batch, "paper_fetch", reply)
+    batch.keep_member_key_cached(4200)
+    assert "may be unreadable in the worker" in capsys.readouterr().err
+
+
+def test_readable_member_key_is_requested_for_the_workers_lifetime(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(batch, "paper_fetch",
+                        lambda arguments, timeout: calls.append(arguments) or (0, {"status": "ok"}))
+    batch.keep_member_key_cached(4200.0)
+    assert calls == [["annas-key", "--cached-for", 4200]] and capsys.readouterr().err == ""
 
 
 def test_annas_search_uses_the_isbn_and_reports_a_captcha_as_a_limitation(tmp_path, monkeypatch):
