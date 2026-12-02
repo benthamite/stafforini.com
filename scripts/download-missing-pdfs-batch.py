@@ -872,7 +872,7 @@ def preflight(args):
     Imports the inventory and paper-fetch modules, reads the bibliographies
     and ledger, resolves the pinned Codex account and runtime, composes the
     worker's sandbox policy and asks paper-fetch whether its own browser is
-    installed. Exit 0 when ready.
+    installed and its credential broker can run. Exit 0 when ready.
     """
     inspection = adapter()
     papers, books = inventory(args, inspection)
@@ -884,6 +884,9 @@ def preflight(args):
     code, browser = paper_fetch(["browse", "--preflight"], 30)
     if code:
         raise ValueError(f"paper-fetch's browser is not ready: {browser.get('problems')}")
+    code, key = paper_fetch(["annas-key", "--preflight"], 30)
+    if code:
+        raise ValueError(f"paper-fetch cannot read the Anna's Archive key: {key.get('problems')}")
     worker_permission_flags()
     for name in ("download-missing-pdfs-task.md", "download-missing-pdfs-result.schema.json"):
         if not (SCRIPT_DIR / name).is_file():
