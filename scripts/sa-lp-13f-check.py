@@ -48,7 +48,7 @@ FEED_BASE_URL = "https://stafforini.com/feed/"
 ATOM_NS = "http://www.w3.org/2005/Atom"
 # Pablo's alert service (dotfiles claude/context/alerting.md, "Channels").
 # The token is scoped to this monitor.
-HEARTBEAT_NOTICE_URL = "https://launchd-heartbeat.hingedaily.workers.dev/notice/sa-lp-13f-check"
+HEARTBEAT_NOTICE_URL = "https://alerts.stafforini.com/notice/sa-lp-13f-check"
 BUTTONDOWN_EMAILS_API = "https://api.buttondown.com/v1/emails"
 EFTS_SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
 
