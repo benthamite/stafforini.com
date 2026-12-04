@@ -36766,8 +36766,8 @@
 /docs/Todd%20-%2080,000%20hours.pdf  /works/todd-201680000-hours/  301
 /docs/Todd%20-%2080,000%20hours:%20find%20a%20fulfilling%20career%20that%20does%20good.pdf  /works/todd-201680000-hours/  301
 /docs/Todd%20-%2080.000%20hours.pdf  /works/todd-2019-guide-using-your-sr/  301
-/docs/Todd%20-%2080000%20Hours%27%C4%B1n%20Temel%20Fikirlerinin%20Bir%20%C3%96zeti.pdf  /works/todd-2019-guide-using-your-tr/  301
-/docs/Todd%20-%2080000%20Hours'%C4%B1n%20Temel%20Fikirlerinin%20Bir%20%C3%96zeti.pdf  /works/todd-2019-guide-using-your-tr/  301
+/docs/Todd%20-%2080000%20Hours%27%C4%B1n%20Temel%20Fikirlerinin%20Bir%20%C3%96zeti.pdf  /works/todd-2021-summary-what-makes-tr/  301
+/docs/Todd%20-%2080000%20Hours'%C4%B1n%20Temel%20Fikirlerinin%20Bir%20%C3%96zeti.pdf  /works/todd-2021-summary-what-makes-tr/  301
 /docs/Todd%20-%20A%20Companion%20to%20Roman%20Britain.pdf  /works/todd-2004-companion-roman-britain/  301
 /docs/Todd%20-%20A%20cheery%20final%20note%20-%20imagining%20your%20deathbed.pdf  /works/todd-2017-end-cheery-final/  301
 /docs/Todd%20-%20A%20framework%20for%20strategically%20selecting%20a%20cause.pdf  /works/todd-2013-framework-strategically-selecting/  301
@@ -42333,3 +42333,8 @@
 /works/pryce-jones-1986-afternoon-sun/  /works/jensen-2000-nothing-to-lose/  301
 /works/coleridge-1957-notebooks-samuel-taylor/  /works/coleridge-1973-notebooks-of-samuel/  301
 /works/graham-1984-you-can/  /works/graham-2004-what-you-cant/  301
+
+# Tlön re-keyed the Turkish summary of 80,000 Hours from
+# Todd2019GuideUsingYourTr to Todd2021SummaryWhatMakesTr (it translates the
+# 2021 summary, not the 2019 guide), which moved its page.
+/works/todd-2019-guide-using-your-tr/  /works/todd-2021-summary-what-makes-tr/  301
