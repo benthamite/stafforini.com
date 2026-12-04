@@ -37,6 +37,11 @@ ORG_EXPORT_EXCLUDED_TAGS = ("noexport", "ARCHIVE")
 
 # Canonical list of all bib files used across scripts.
 # Individual scripts select subsets as needed.
+# Tlön's database export (EA International), refreshed by tlon.el's tlon-db.
+# Its translations can be listed before they are published; see
+# generate-work-pages.py, "Tlön's database".
+TLON_DB_BIB = Path.home() / "repos/babel-refs/bib/db.bib"
+
 BIB_FILES = [
     # Personal bibliography: actively maintained entries
     Path.home() / "repos/bibliography/new.bib",
@@ -47,7 +52,7 @@ BIB_FILES = [
     # Shared bibliography (babel-refs): stable/finalized entries
     Path.home() / "repos/babel-refs/bib/stable.bib",
     # Shared bibliography (babel-refs): database-sourced entries
-    Path.home() / "repos/babel-refs/bib/db.bib",
+    TLON_DB_BIB,
     # Auto-generated entries from WordPress quote migration
     Path.home() / "repos/bibliography/migration.bib",
 ]

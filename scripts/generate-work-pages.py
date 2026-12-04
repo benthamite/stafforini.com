@@ -14,11 +14,14 @@ Usage:
 """
 
 import argparse
+import json
 import re
+import urllib.request
 from pathlib import Path
 
 from lib import (
     BIB_FILES,
+    TLON_DB_BIB,
     atomic_write_json,
     atomic_write_text,
     cite_key_to_slug,
@@ -360,6 +363,65 @@ def clean_work_field(value: str) -> str:
     return re.sub(r'(?<!\w)/([^/\n]{2,})/(?!\w)', r'<em>\1</em>', value)
 
 
+# Tlön's database (babel-refs db.bib) gives a translation its URL before
+# the translation is published, and the URL answers 404 until then (40
+# such links on 2026-12-04, reported by Leo's agent). db.bib carries no
+# publication status, so each run asks Tlön's API which entries are live:
+# "production" (published on a Tlön site) and "80k" (published on
+# 80000hours.global). Any other status (unpublished, testing) gets no link.
+# Only db.bib's entries are covered: the "database = {Tlön}" entries of
+# stable.bib are originals the status API does not know.
+TLON_LIVE_STATUSES = ("production", "80k")
+TLON_STATUS_LIST_URL = "https://ea.international/api/publication_status/list/{status}"
+TLON_DB_FIELD = "_tlon_db"
+TLON_LIVE_FIELD = "_tlon_live"
+
+
+def fetch_tlon_live_keys() -> frozenset[str]:
+    """Return the cite keys of Tlön entries whose translation is live.
+
+    A failed request stops the run: linking without the status would
+    bring back the 404 links, and dropping every Tlön link would remove
+    the live ones.
+    """
+    keys = set()
+    for status in TLON_LIVE_STATUSES:
+        url = TLON_STATUS_LIST_URL.format(status=status)
+        request = urllib.request.Request(url, headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                rows = json.load(response)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(
+                f"  ERROR: could not read Tlön publication statuses from {url}: {exc}\n"
+                "  Work pages link a Tlön translation only once it is published, "
+                "so the run stops rather than guess."
+            ) from exc
+        keys.update(row["id"] for row in rows)
+    return frozenset(keys)
+
+
+def mark_tlon_publication(bib_by_key: dict, live_keys: frozenset[str]) -> int:
+    """Record on each db.bib entry whether it is live; return how many are not."""
+    unpublished = 0
+    for key, entry in bib_by_key.items():
+        if entry.get(TLON_DB_FIELD):
+            entry[TLON_LIVE_FIELD] = key in live_keys
+            unpublished += not entry[TLON_LIVE_FIELD]
+    return unpublished
+
+
+def work_external_url(entry: dict) -> str:
+    """Return the off-site URL a work page links to, or "" for none."""
+    if entry.get(TLON_DB_FIELD):
+        if TLON_LIVE_FIELD not in entry:
+            raise ValueError(f"{entry['cite_key']}: Tlön publication status not loaded "
+                             "(call mark_tlon_publication first)")
+        if not entry[TLON_LIVE_FIELD]:
+            return ""
+    return normalize_external_url(entry.get("url", ""))
+
+
 def work_metadata(entry: dict, *, excluded: bool = False,
                   excluded_reason: str = "") -> dict:
     """Return template-facing metadata for a BibTeX entry.
@@ -378,7 +440,7 @@ def work_metadata(entry: dict, *, excluded: bool = False,
     raw_date = entry.get("date", "")
     pub_date = raw_date[:10] if re.match(r"\d{4}-\d{2}-\d{2}", raw_date) else ""
 
-    external_url = "" if excluded else normalize_external_url(entry.get("url", ""))
+    external_url = "" if excluded else work_external_url(entry)
 
     bookauthor_raw = entry.get("bookauthor", "")
     meta = {
@@ -432,7 +494,7 @@ def generate_work_page(entry: dict, canonical: str = "") -> str:
     editor = bib_author_to_display(editor_raw) if editor_raw else ""
     bookauthor_raw = entry.get("bookauthor", "")
     bookauthor = bib_author_to_display(bookauthor_raw) if bookauthor_raw else ""
-    url = normalize_external_url(entry.get("url", ""))
+    url = work_external_url(entry)
     # Extract full date (YYYY-MM-DD) for rich formatting; year-only handled by 'year'
     raw_date = entry.get("date", "")
     pub_date = ""
@@ -774,6 +836,7 @@ def main():
             entries = _parse_bib_entries_for_works(bib_path)
             for entry in entries:
                 entry["_source_index"] = source_index
+                entry[TLON_DB_FIELD] = bib_path == TLON_DB_BIB
                 bib_by_key[entry["cite_key"]] = entry
             print(f"    {bib_path.name}: {len(entries)} entries")
         print(f"  Total unique keys: {len(bib_by_key)}")
@@ -781,6 +844,9 @@ def main():
         # Resolve crossref inheritance
         resolve_crossrefs(bib_by_key)
         print("  Crossrefs resolved")
+
+        unpublished = mark_tlon_publication(bib_by_key, fetch_tlon_live_keys())
+        print(f"  Tlön translations not yet published (no link): {unpublished}")
 
         wp_stats = generate_work_pages(bib_by_key, dry_run=args.dry_run, limit=args.limit)
         print(f"\n  Work pages created:    {wp_stats['created']}")

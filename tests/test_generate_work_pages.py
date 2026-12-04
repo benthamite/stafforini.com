@@ -643,3 +643,60 @@ class TestNormalizeExternalUrl:
         entry = _entry("Doe2022Thing", "A thing")
         entry["url"] = "/文章/关于ai"
         assert "external_url" not in generate_work_page(entry)
+
+
+
+class TestTlonPublicationStatus:
+    """A Tlön translation is linked only once Tlön's API lists it as live."""
+
+    URL = "https://altruismoeficaz.net/articulos/el-rey-y-el-golem"
+    KEY = "Animations2024KingAndGolemEs"
+
+    def _entries(self, tmp_bib, from_db=True):
+        # main() marks the entries parsed from lib.TLON_DB_BIB.
+        path = tmp_bib(f'''@online{{{self.KEY},
+ langid = {{spanish}},
+ title = {{El rey y el gólem}},
+ author = {{Rational Animations}},
+ date = {{2026-06-06}},
+ url = {{{self.URL}}},
+ database = {{Tlön}}
+}}''')
+        entries = {e["cite_key"]: e for e in _mod._parse_bib_entries_for_works(path)}
+        for entry in entries.values():
+            entry[_mod.TLON_DB_FIELD] = from_db
+        return entries
+
+    def test_unpublished_translation_gets_no_link(self, tmp_bib):
+        entries = self._entries(tmp_bib)
+        assert _mod.mark_tlon_publication(entries, frozenset()) == 1
+        entry = entries[self.KEY]
+        assert "external_url" not in generate_work_page(entry)
+        assert _mod.work_metadata(entry)["external_url"] == ""
+
+    def test_published_translation_keeps_its_link(self, tmp_bib):
+        entries = self._entries(tmp_bib)
+        assert _mod.mark_tlon_publication(entries, frozenset({self.KEY})) == 0
+        entry = entries[self.KEY]
+        assert f'external_url: "{self.URL}"' in generate_work_page(entry)
+        assert _mod.work_metadata(entry)["external_url"] == self.URL
+
+    def test_tlon_entry_without_status_is_an_error(self, tmp_bib):
+        import pytest
+        entry = self._entries(tmp_bib)[self.KEY]
+        with pytest.raises(ValueError, match="publication status not loaded"):
+            generate_work_page(entry)
+
+    def test_tlon_entries_outside_db_bib_need_no_status(self, tmp_bib):
+        # stable.bib's Tlön originals are unknown to the status API.
+        entries = self._entries(tmp_bib, from_db=False)
+        assert _mod.mark_tlon_publication(entries, frozenset()) == 0
+        assert _mod.work_metadata(entries[self.KEY])["external_url"] == self.URL
+
+    def test_failed_status_request_stops_the_run(self, monkeypatch):
+        import pytest
+        def refuse(*args, **kwargs):
+            raise OSError("connection refused")
+        monkeypatch.setattr(_mod.urllib.request, "urlopen", refuse)
+        with pytest.raises(SystemExit, match="could not read Tlön publication statuses"):
+            _mod.fetch_tlon_live_keys()
