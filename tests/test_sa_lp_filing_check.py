@@ -407,10 +407,9 @@ def test_check_fund_resumes_each_acknowledged_action(tmp_path, monkeypatch):
     monkeypatch.setattr(_mod, "recent_watched_filings", lambda fund: [new])
     monkeypatch.setattr(_mod, "ensure_newsletter_draft",
                         lambda f: events.append("draft") or "em_123")
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test")
-    monkeypatch.setenv("TELEGRAM_CHAT_ID", "test")
+    monkeypatch.setenv("LAUNCHD_HEARTBEAT_TOKEN", "test")
     monkeypatch.setenv("SMTP_HOST", "test")
-    monkeypatch.setattr(_mod, "send_telegram", lambda *args: events.append("telegram"))
+    monkeypatch.setattr(_mod, "send_notice", lambda *args: events.append("notice"))
 
     def fail_smtp(filing):
         events.append("smtp-failed")
@@ -422,8 +421,8 @@ def test_check_fund_resumes_each_acknowledged_action(tmp_path, monkeypatch):
             _mod.check_fund(SA_LP, dry_run=False)
     progress = _mod.load_state(SA_LP)["pending"][new["accession"]]
     assert progress["draft_id"] == "em_123"
-    assert progress["notifications"] == ["telegram"]
-    assert events == ["draft", "telegram", "smtp-failed", "smtp-failed"]
+    assert progress["notifications"] == ["notice"]
+    assert events == ["draft", "notice", "smtp-failed", "smtp-failed"]
     # A pending filing remains resumable even after it disappears from SEC's feed.
     monkeypatch.setattr(_mod, "recent_watched_filings", lambda fund: [])
     monkeypatch.setattr(_mod, "send_smtp_email", lambda f: events.append("smtp"))
@@ -434,7 +433,7 @@ def test_check_fund_resumes_each_acknowledged_action(tmp_path, monkeypatch):
     assert "urn:sec:accession:" + new["accession"] in (tmp_path / SA_LP["feed_file"]).read_text()
     monkeypatch.setattr(_mod, "recent_watched_filings", lambda fund: [new])
     assert _mod.check_fund(SA_LP, dry_run=False) == 0
-    assert events == ["draft", "telegram", "smtp-failed", "smtp-failed", "smtp"]
+    assert events == ["draft", "notice", "smtp-failed", "smtp-failed", "smtp"]
 
 
 def test_reconcile_lost_creation_response_across_pages(monkeypatch):

@@ -9,14 +9,16 @@ On each run, for every fund in ``FUNDS``:
      under another CIK.
   3. Compare accessions against the fund's state file under ``data/``.
   4. For each unseen filing, create a Buttondown newsletter draft, notify
-     Pablo privately, and add an entry to the fund's public Atom feed.
+     Pablo privately (a notice through the shared launchd-heartbeat alert
+     service, which sends it to Telegram), and add an entry to the fund's
+     public Atom feed.
   5. Update state so notifications are not repeated.
 
 Designed to run idempotently from GitHub Actions. Exits non-zero on
 unrecoverable errors so the workflow run is flagged.
 
 Usage:
-    BUTTONDOWN_API_KEY=... TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
+    BUTTONDOWN_API_KEY=... LAUNCHD_HEARTBEAT_TOKEN=... \
         python3 scripts/sa-lp-13f-check.py
     python3 scripts/sa-lp-13f-check.py --dry-run    # no notification, no writes
 """
@@ -44,7 +46,9 @@ DATA_DIR = REPO_ROOT / "data"
 FEED_DIR = REPO_ROOT / "static" / "feed"
 FEED_BASE_URL = "https://stafforini.com/feed/"
 ATOM_NS = "http://www.w3.org/2005/Atom"
-TELEGRAM_API = "https://api.telegram.org"
+# Pablo's alert service (dotfiles claude/context/alerting.md, "Channels").
+# The token is scoped to this monitor.
+HEARTBEAT_NOTICE_URL = "https://launchd-heartbeat.hingedaily.workers.dev/notice/sa-lp-13f-check"
 BUTTONDOWN_EMAILS_API = "https://api.buttondown.com/v1/emails"
 EFTS_SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
 
@@ -314,19 +318,13 @@ def build_test_alert() -> dict:
     }
 
 
-def send_telegram(bot_token: str, chat_id: str, filing: dict) -> None:
-    payload = json.dumps(
-        {
-            "chat_id": chat_id,
-            "text": f"{notification_subject(filing)}\n\n{notification_body(filing)}",
-            "disable_web_page_preview": True,
-        }
-    ).encode()
+def send_notice(token: str, filing: dict) -> None:
     req = urllib.request.Request(
-        f"{TELEGRAM_API}/bot{bot_token}/sendMessage",
-        data=payload,
+        HEARTBEAT_NOTICE_URL,
+        data=f"{notification_subject(filing)}\n\n{notification_body(filing)}".encode(),
         headers={
-            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "text/plain; charset=utf-8",
             "User-Agent": UA,
         },
         method="POST",
@@ -335,10 +333,8 @@ def send_telegram(bot_token: str, chat_id: str, filing: dict) -> None:
         with urllib.request.urlopen(req, timeout=30) as resp:
             resp.read()
     except urllib.error.HTTPError as err:
-        raise RuntimeError(
-            f"Telegram API returned HTTP {err.code}: {err.read()!r}"
-        ) from err
-    print("Telegram notification sent.")
+        raise RuntimeError(f"Alert service returned HTTP {err.code} for the notice") from err
+    print("Notice sent.")
 
 
 def send_smtp_email(filing: dict) -> None:
@@ -381,15 +377,9 @@ def send_private_notifications(filing: dict, completed=None, checkpoint=None) ->
 
     sent = False
 
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    if bot_token or chat_id:
-        if not (bot_token and chat_id):
-            raise RuntimeError(
-                "Telegram notification requires both TELEGRAM_BOT_TOKEN "
-                "and TELEGRAM_CHAT_ID."
-            )
-        deliver("telegram", lambda: send_telegram(bot_token, chat_id, filing))
+    token = os.environ.get("LAUNCHD_HEARTBEAT_TOKEN")
+    if token:
+        deliver("notice", lambda: send_notice(token, filing))
         sent = True
 
     if os.environ.get("SMTP_HOST") or os.environ.get("NOTIFY_EMAIL_TO"):
@@ -399,7 +389,7 @@ def send_private_notifications(filing: dict, completed=None, checkpoint=None) ->
     if not sent:
         raise RuntimeError(
             "No private notification channel configured. Set "
-            "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or configure SMTP_HOST, "
+            "LAUNCHD_HEARTBEAT_TOKEN, or configure SMTP_HOST, "
             "SMTP_USERNAME, SMTP_PASSWORD, and NOTIFY_EMAIL_TO."
         )
 

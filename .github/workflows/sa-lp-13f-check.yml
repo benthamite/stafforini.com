@@ -36,8 +36,7 @@ jobs:
         id: poller
         env:
           BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.SA_LP_TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.SA_LP_TELEGRAM_CHAT_ID }}
+          LAUNCHD_HEARTBEAT_TOKEN: ${{ secrets.LAUNCHD_HEARTBEAT_TOKEN }}
           SMTP_HOST: ${{ secrets.SA_LP_SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SA_LP_SMTP_PORT }}
           SMTP_USERNAME: ${{ secrets.SA_LP_SMTP_USERNAME }}
@@ -64,3 +63,27 @@ jobs:
           git add "${paths[@]}"
           git commit -m "filings: record new filing"
           git push
+
+      # Pablo's shared alert service (dotfiles claude/context/alerting.md):
+      # a heartbeat after each completed check, an alert when one fails.
+      # The token is scoped to the sa-lp-13f-check monitor.
+      - name: Heartbeat
+        if: ${{ success() && inputs.test_alert != 'true' }}
+        env:
+          LAUNCHD_HEARTBEAT_TOKEN: ${{ secrets.LAUNCHD_HEARTBEAT_TOKEN }}
+        run: |
+          curl -fsS --retry 3 --retry-all-errors -X POST -A "sa-lp-13f-check" \
+            -H "Authorization: Bearer $LAUNCHD_HEARTBEAT_TOKEN" \
+            https://launchd-heartbeat.hingedaily.workers.dev/heartbeat/sa-lp-13f-check
+
+      - name: Alert on failure
+        if: ${{ failure() || cancelled() }}
+        env:
+          LAUNCHD_HEARTBEAT_TOKEN: ${{ secrets.LAUNCHD_HEARTBEAT_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf 'The SEC filing watcher (SA LP, VARA) %s, so a new filing may not have been noticed.\nRun: %s\n' \
+            "$([ "${{ job.status }}" = cancelled ] && echo 'was cancelled or timed out' || echo failed)" "$RUN_URL" \
+            | curl -fsS --retry 3 --retry-all-errors -X POST -A "sa-lp-13f-check" \
+                -H "Authorization: Bearer $LAUNCHD_HEARTBEAT_TOKEN" --data-binary @- \
+                https://launchd-heartbeat.hingedaily.workers.dev/alert/sa-lp-13f-check
