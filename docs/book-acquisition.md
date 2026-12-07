@@ -42,6 +42,17 @@ those files and runs two serial phases:
   browser and names the saved page in the worker's input, because Chromium
   cannot start inside the worker's sandbox.
 
+A second launchd trigger runs the same batch driver with `--new-entries` when the
+personal bibliography files change. Its first scan records the existing keys.
+A new eligible key without a PDF then gets one immediate attempt, even when
+several entries arrive in one save. A new entry saved with only a key waits
+until a later save supplies its title, DOI (papers) or ISBN (books). An edit
+to an existing entry leaves it on the nightly schedule. The trigger records
+pending keys in `new-entries.json` and shares the nightly job's acquisition
+lock, retry rules, budget and staging directory. It checks again for additions after each download. The 00:37 batch
+still covers the backlog and retries. Before offering a downloaded copy to
+Emacs, both triggers recheck whether the import already saved a PDF link.
+
 Each outcome is recorded apart. Only paper-fetch's `unavailable` is a gap; it
 is retried after 90 days, and a step that needs a person (a CAPTCHA) after 14.
 A transient failure rotates to the back of the queue. A spent quota is not an

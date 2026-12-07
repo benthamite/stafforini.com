@@ -333,7 +333,7 @@ def test_real_child_failure_stops_queue_and_retains_evidence(job, monkeypatch, f
 def test_overlapping_invocation_cannot_start_worker(job, monkeypatch, capsys):
     args, inspection, state = job
     monkeypatch.setattr(batch, "run_agent", lambda *args: pytest.fail("Overlapping worker started"))
-    with (args.state_dir / "lock").open("a") as lock:
+    with (args.state_dir / "batch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert batch.main(cli_args(args)) == 0
     assert "already running" in capsys.readouterr().out
@@ -1050,3 +1050,119 @@ def test_entry_with_an_unlinked_library_pdf_is_listed_not_acquired(tmp_path, cap
     assert [book["key"] for book in batch.select_works(books, state, 5)] == ["Three"]
     text, count = batch.fix_list(state, books)
     assert count == 2 and str(library / "renamed.pdf") in text and "Three" not in text
+
+
+def test_new_entries_follow_saves_without_acquiring_backlog_or_duplicate_pdfs(
+        job, tmp_path, monkeypatch):
+    args, _, _ = job
+    bib = args.bibs[0]
+    second = tmp_path / "second.bib"
+    second.write_text("")
+    library = tmp_path / "library"
+    library.mkdir()
+    attached = library / "already-attached.pdf"
+    attached.write_bytes(b"%PDF-")
+    (library / "Collision.pdf").write_bytes(b"%PDF-")
+    config = tmp_path / "config.json"
+    batch.write_json(config, {**args.config, "library": str(library), "paper_limit": 1})
+    options = ["--new-entries", "--config", str(config), "--bib", str(bib),
+               "--bib", str(second), "--state-dir", str(args.state_dir)]
+    monkeypatch.setattr(batch, "adapter", _real_adapter)
+    visited_books = []
+    monkeypatch.setattr(batch, "run_agent", staging_worker(visited_books))
+    papers = []
+
+    def get(arguments):
+        key = arguments[arguments.index("--name") + 1]
+        papers.append(key)
+        if len(papers) == 1:
+            # A save to a different bibliography while the first PDF is arriving.
+            second.write_text("@inbook{Late, title={Late}, langid={english}}\n")
+        return fetched(arguments)
+
+    monkeypatch.setattr(batch, "paper_fetch", paper_tool({"get": get}, []))
+    bib.write_text(f"@article{{Old, title={{Old}}, file={{{attached}}}}}\n"
+                   "@book{Backlog, title={Backlog}}\n")
+    assert batch.main(options) == 0
+    assert not (args.state_dir / "state.json").exists()
+    bib.write_text("@article{Old, title={Old edited}}\n@book{Backlog, title={Backlog}}\n"
+                   "@article{First, title={One}, langid={english}}\n"
+                   "@inproceedings{Second, title={Two}, langid={english}}\n"
+                   "@article{Unfinished, author={Doe}}\n"
+                   "@article{Collision, title={Already in library}}\n"
+                   f"@book{{Linked, title={{Has PDF}}, file={{{attached}}}}}\n"
+                   "@collection{Volume, title={Book}, langid={english}}\n"
+                   "@movie{Film, title={Film}}\n")
+    assert batch.main(options) == 0
+    assert papers == ["First", "Second", "Late"]
+    assert visited_books == ["Volume"]
+    assert batch.main(options) == 0
+    assert papers == ["First", "Second", "Late"] and visited_books == ["Volume"]
+    assert set(batch.read_state(args.state_dir / "state.json")["books"]) == {
+        "First", "Second", "Late", "Volume"}
+    queue_path = args.state_dir / "new-entries.json"
+    assert list(json.loads(queue_path.read_text())["pending"]) == ["Unfinished"]
+    bib.write_text(bib.read_text().replace("author={Doe}", "title={Ready}, langid={english}"))
+    assert batch.main(options) == 0
+    assert papers == ["First", "Second", "Late", "Unfinished"]
+    assert json.loads(queue_path.read_text())["pending"] == {}
+
+
+@pytest.mark.parametrize("new_entries", [True, False], ids=["new-entry", "nightly"])
+def test_both_triggers_wait_for_running_acquisition(job, monkeypatch, new_entries):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    args, _, _ = job
+    options = (["--new-entries", "--bib", str(args.bibs[0]), "--state-dir", str(args.state_dir)]
+               if new_entries else cli_args(args))
+    monkeypatch.setattr(batch, "run_agent", staging_worker([]))
+    waiting = Event()
+    real_flock = fcntl.flock
+
+    def observe(fd, flags):
+        if flags == fcntl.LOCK_EX:
+            waiting.set()
+        return real_flock(fd, flags)
+
+    with ThreadPoolExecutor() as executor:
+        with (args.state_dir / "lock").open("a") as other_trigger:
+            real_flock(other_trigger, fcntl.LOCK_EX)
+            monkeypatch.setattr(fcntl, "flock", observe)
+            invocation = executor.submit(batch.main, options)
+            assert waiting.wait(5)
+            assert not invocation.done()
+        assert invocation.result(timeout=10) == 0
+    assert (args.state_dir / ("new-entries.json" if new_entries else "state.json")).is_file()
+
+
+def test_new_entries_attached_during_fetch_never_reach_the_drain(job, monkeypatch, tmp_path):
+    args, _, _ = job
+    bib = args.bibs[0]
+    bib.write_text("")
+    options = ["--new-entries", "--bib", str(bib), "--state-dir", str(args.state_dir)]
+    monkeypatch.setattr(batch, "adapter", _real_adapter)
+    assert batch.main(options) == 0
+    bib.write_text("@article{A, title={Paper}, langid={english}}\n@book{B, title={Book}}\n")
+    attached = tmp_path / "import.pdf"
+    attached.write_bytes(b"%PDF-1.4")
+
+    def attach(title):
+        text = bib.read_text().replace(f"title={{{title}}}", f"title={{{title}}}, file={{{attached}}}")
+        bib.write_text(text)
+
+    def paper(arguments):
+        attach("Paper")
+        return fetched(arguments)
+
+    def book(*worker_args):
+        attach("Book")
+        staging_worker([])(*worker_args)
+
+    monkeypatch.setattr(batch, "paper_fetch", paper_tool({"get": paper}, []))
+    monkeypatch.setattr(batch, "run_agent", book)
+    assert batch.main(options) == 0
+    records = batch.read_state(args.state_dir / "state.json")["books"]
+    assert set(records) == {"A", "B"}
+    assert all(record["status"] == "deferred" and str(attached) in record["reason"]
+               for record in records.values())

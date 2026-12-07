@@ -175,6 +175,11 @@ def library_pdf(work, inspection, library):
     return ""
 
 
+def configured_kinds(config):
+    return {**{name: "paper" for name in config["paper_types"]},
+            **{name: "book" for name in config["book_types"]}}
+
+
 def inventory(args, inspection):
     """Every configured entry that lacks a PDF, as (papers, books).
 
@@ -182,8 +187,7 @@ def inventory(args, inspection):
     and reported: the ledger and the drain identify a work by its key alone.
     """
     config = args.config
-    kinds = {**{name: "paper" for name in config["paper_types"]},
-             **{name: "book" for name in config["book_types"]}}
+    kinds = configured_kinds(config)
     seen, works, repeated = set(), {"paper": [], "book": []}, []
     for bib in args.bibs:
         entries = inspection.parse_bib_works(bib, set(kinds))
@@ -607,6 +611,15 @@ def stage_paper(inspection, paper, attempt, file, reason):
     return result
 
 
+def existing_attachment(inspection, work):
+    """Read the saved entry again before handing a reviewed copy to Emacs."""
+    for current in inspection.parse_bib_works(Path(work["bibliography"]), {work["type"]}):
+        if current["key"] == work["key"]:
+            pdf = inspection.extract_pdf_path(current.get("file") or "")
+            return pdf if pdf and pdf.is_file() else None
+    return None
+
+
 def fetch_papers(args, inspection, state, papers, deadline):
     """Fetch each of PAPERS; return 1 when the tool failed on any of them."""
     retry_days = args.config["retry_days"]
@@ -641,7 +654,10 @@ def fetch_papers(args, inspection, state, papers, deadline):
         record["reason"] = reason
         if status == "ok" and file:
             if stage_paper(inspection, paper, attempt, file, reason):
-                record.update(status="staged", operation_id="")
+                if attached := existing_attachment(inspection, paper):
+                    record.update(status="deferred", reason=f"Already attached during acquisition: {attached}")
+                else:
+                    record.update(status="staged", operation_id="")
             else:
                 record.update(status="deferred", outcome="metadata", identity=identity(paper),
                               reason="A verified PDF was fetched, but its language could not be "
@@ -758,6 +774,9 @@ def review_books(args, inspection, state, books, deadline):
             save_record(args, state, book["key"], record)
             raise RuntimeError(f"Unexpected Ebib operation for {book['key']}; reconcile {attempt}")
         status = outcome_status(result)
+        if status == "staged" and (attached := existing_attachment(inspection, book)):
+            status = "deferred"
+            result = {**result, "reason": f"Already attached during acquisition: {attached}"}
         if status != result["status"]:
             record["worker_status"] = result["status"]
             result = {**result, "status": status, "worker_status": record["worker_status"]}
@@ -866,6 +885,85 @@ def execute(args, inspection, state):
     return code
 
 
+def new_entry_queue(path, works):
+    """Remember every eligible key, including entries that already have a PDF.
+
+    Store additions before acquisition. A pending key carries the time of the
+    preceding scan, so a nightly attempt since then also satisfies the request.
+    """
+    if path.exists():
+        queue = json.loads(path.read_text())
+        known = set(queue["known"])
+        if known == works.keys():
+            return queue
+        queue["pending"] = {key: since for key, since in queue["pending"].items() if key in works}
+        for key in works:
+            if key not in known:
+                queue["pending"][key] = queue["observed_at"]
+    else:
+        queue = {"pending": {}}
+    queue.update(known=sorted(works), observed_at=time.time())
+    write_json(path, queue)
+    return queue
+
+
+def acquire_new_entries(args, inspection):
+    """Run the existing acquisition path for keys added since the last save.
+
+    Recheck the files between downloads, including edits made while a fetch
+    was running. Release the shared acquisition lock after each entry so the
+    nightly batch can start during an import.
+    """
+    path = args.state_dir / "new-entries.json"
+    kinds = configured_kinds(args.config)
+    last_versions = None
+    works = {}
+    code = 0
+
+    def versions():
+        return [(st.st_ino, st.st_mtime_ns, st.st_size)
+                for st in (bib.stat() for bib in args.bibs)]
+
+    while True:
+        with (args.state_dir / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = versions()
+            if current != last_versions:
+                works = {}
+                for bib in args.bibs:
+                    for work in inspection.parse_bib_works(bib, set(kinds)):
+                        works.setdefault(work["key"], work)
+                if versions() != current:
+                    continue
+                last_versions = current
+            queue = new_entry_queue(path, works)
+            # An editor may save the key before filling in its metadata. Keep
+            # it pending until a later save supplies something to search for.
+            for key, since in queue["pending"].items():
+                work = works[key]
+                identifier = "doi" if kinds[work["type"]] == "paper" else "isbn"
+                if plain(work.get("title")) or plain(work.get(identifier)):
+                    break
+            else:
+                return code
+            state = read_state(args.state_dir / "state.json")
+            recover(args, state)
+            record = state["books"].get(key, {})
+            if (record.get("last_attempt", 0) < since
+                    and inspection.books_missing_pdf([work], include_broken=True)):
+                work["library_pdf"] = library_pdf(work, inspection, args.config["library"])
+                if select_works([work], state, 1):
+                    if kinds[work["type"]] == "paper":
+                        result = fetch_papers(args, inspection, state, [work],
+                                              time.time() + args.config["paper_seconds"])
+                    else:
+                        result = review_books(args, inspection, state, [work],
+                                              time.time() + args.config["run_seconds"])
+                    code = max(code, result)
+            del queue["pending"][key]
+            write_json(path, queue)
+
+
 def preflight(args):
     """Resolve everything a run needs without starting a worker or writing.
 
@@ -911,11 +1009,16 @@ def main(argv=None):
                         help="papers per run (default: the config's paper_limit)")
     parser.add_argument("--kind", choices=("all", "paper", "book"), default="all")
     parser.add_argument("--only", default="")
+    parser.add_argument("--new-entries", action="store_true",
+                        help="remember eligible keys and acquire newly saved entries only")
     parser.add_argument("--timeout", type=float, default=1200)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--preflight", action="store_true",
                         help="check the runtime without starting a worker or writing state")
     args = parser.parse_args(argv)
+    if args.new_entries and (args.kind != "all" or args.only or args.dry_run
+                             or args.limit is not None or args.paper_limit is not None):
+        parser.error("--new-entries processes all new eligible keys and cannot filter or dry-run")
     try:
         args.config = load_config(args.config)
     except (OSError, ValueError) as exc:
@@ -938,13 +1041,17 @@ def main(argv=None):
             return execute(args, inspection, read_state(args.state_dir / "state.json"))
         os.umask(0o077)
         args.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (args.state_dir / "lock").open("a") as lock:
+        if args.new_entries:
+            return acquire_new_entries(args, inspection)
+        with (args.state_dir / "batch.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 print("Another PDF acquisition batch is already running")
                 return 0
-            return execute(args, inspection, read_state(args.state_dir / "state.json"))
+            with (args.state_dir / "lock").open("a") as acquisition:
+                fcntl.flock(acquisition, fcntl.LOCK_EX)
+                return execute(args, inspection, read_state(args.state_dir / "state.json"))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"PDF batch failed: {exc}", file=sys.stderr)
         return 1
