@@ -1161,6 +1161,10 @@ function buildWorld(m, settings, quick = false) {
       unitUsd, perUnit, perUnitCapital, fixedCapital: fixedUsd * capital, running, runningParts, fixedUsd, tiedUsd, perUnitSetup,
       unitHours: unitHours * (it.hoursPerPerson ? scale : 1),
       siblings: [],
+      // With costs by amount (`levels`), given for two people: the
+      // part of them that falls on this item, and what an hour costs.
+      share: owner ? 1 / 2 : it.scalesWith === 'person' ? scale / 2 : 1,
+      hourUsd: (owner ? owner.hv : sharedHour) * prepShare,
       setupHours: (it.setupHours || 0) * (it.hoursPerPerson ? scale : 1),
       upkeepHours: (it.upkeepHoursPerYear || 0) * (it.hoursPerPerson ? scale : 1) * meanYears,
       leave: false,
@@ -1199,6 +1203,7 @@ function buildWorld(m, settings, quick = false) {
           person: owner ? person : undefined,
           work: !!fx.work,
           wr: typeof fx.workRatio === 'number' ? fx.workRatio : undefined,
+          wrByLevel: fx.workRatioByLevel || null,
           exclude: fx.othersOnly ? holder : undefined,
           // A fraction that grows with the level owned (deeper stocks).
           byLevel: fx.fractionByLevel ? fx.fractionByLevel.map((x) => x * adj * (fx.levelScale === undefined ? 1 : fx.levelScale)) : null,
@@ -1442,8 +1447,9 @@ function buildWorld(m, settings, quick = false) {
       const by = r.byScenario && hz.scenarioIds ? r.byScenario[hz.id] : undefined;
       const ratio = by ? by[hz.scenarioIds[curSi]] : undefined;
       if (ratio !== undefined) { fo = Math.min(1, fo * ratio); fl = Math.min(1, fl * ratio); }
+      const wr = r.wrByLevel ? r.wrByLevel[Math.max(1, Math.min(level[it.i], r.wrByLevel.length)) - 1] : r.wr;
       let removed = (rel * (pl * Math.max(fo, fl) + (1 - pl) * fo) + (1 - rel) * pl * fl) * pWorks(it, level, hz);
-      if (kind === 'xwork' && r.wr !== undefined) removed = Math.min(have, removed * r.wr);
+      if (kind === 'xwork' && wr !== undefined) removed = Math.min(have, removed * wr);
       if (r.group) { groups ||= {}; (groups[r.group] ||= []).push([removed / have, have]); } else keep *= 1 - removed;
     }
     if (groups) {
@@ -2014,6 +2020,16 @@ function buildWorld(m, settings, quick = false) {
   // copy only.
   function cost(i, from, to, level) {
     const it = items[i];
+    if (it.spec.levels) {
+      // The household's whole cost at each amount, as the answers give it.
+      const at = (lv, f) => (lv > 0 ? it.spec.levels[Math.min(lv, it.maxLevel) - 1][f] || 0 : 0);
+      const step = (f) => (at(to, f) - at(from, f)) * it.share;
+      const hours = step('hours'), setupTime = hours * it.hourUsd, spent = step('extra');
+      return {
+        cost: spent + setupTime, upfront: step('price'), tiedUp: 0, hours, units: (it.unitsAt(to) - it.unitsAt(from)) * it.scale,
+        parts: { capital: spent, money: 0, setupTime, upkeepTime: 0, upkeepHours: 0 },
+      };
+    }
     const stepUnits = it.unitsAt(to) - it.unitsAt(from);
     const units = stepUnits * it.scale;
     const first = from === 0;
@@ -2042,8 +2058,55 @@ function buildWorld(m, settings, quick = false) {
     };
   }
 
+  // Two benefits the reader may choose to count, worked out apart from the
+  // events. `ordinaryLife`: the working hours an item gains when there is no
+  // disaster. `moneyLost`: the money it saves in a disaster, as a share of
+  // what an unprepared household loses there (`moneyLostUsd`), so that all the
+  // items together cannot save more than that. Of items that do the same job
+  // (`job`), the best one counts.
+  const extraItems = settings.ordinaryLife || settings.moneyLost ? items.filter((it) => it.applicable && it.spec.levels) : [];
+  // The hours are those of the workers in the household the answers are for:
+  // two, or the one person who lives alone.
+  const ownHours = people.filter((p) => p.worker).reduce((a, p) => a + p.hour, 0);
+  const workersAsked = (it) => ((it.spec.conditions || []).includes('livesAlone') ? 1 : 2);
+  function extrasAt(level) {
+    const money = hazards.map(() => 0), hours = {}, keep = hazards.map(() => ({}));
+    let usd = 0, hr = 0;
+    const jobOf = (it) => `${it.spec.job || it.baseId}@${it.person === undefined ? '' : it.person}`;
+    for (const it of extraItems) {
+      const lv = level[it.i];
+      if (lv <= 0) continue;
+      const x = it.spec.levels[Math.min(lv, it.maxLevel) - 1], job = jobOf(it), own = it.person === undefined ? null : people[it.person];
+      if (settings.ordinaryLife && x.ordinaryHours) {
+        const n = workersAsked(it), h = x.ordinaryHours * (own ? own.worker ? 1 : 0 : people.filter((p) => p.worker).length) / n, v = x.ordinaryHours * (own ? (own.worker ? own.hour : 0) : ownHours) / n;
+        if (!hours[job] || v > hours[job][0]) hours[job] = [v, h];
+      }
+      if (settings.moneyLost && x.money) hazards.forEach((hz, h) => {
+        const lost = hz.spec.moneyLostUsd, m = x.money[hz.id];
+        if (!(lost > 0) || !m) return;
+        const f = Math.max(-1, Math.min(0.95, m * it.share / lost));
+        if (keep[h][job] === undefined || f > keep[h][job]) keep[h][job] = f;
+      });
+    }
+    for (const [v, h] of Object.values(hours)) { usd += v; hr += h; }
+    hazards.forEach((hz, h) => {
+      const left = Object.values(keep[h]).reduce((a, f) => a * (1 - f), 1);
+      if (left !== 1) money[h] = hz.p * (hz.per === 'window' ? 1 : meanYears) * hz.spec.moneyLostUsd * (hz.spec.moneyPerAdult ? people.filter((q) => q.age !== 'child').length : 1) * (1 - left);
+    });
+    return { ordinary: usd, hr, money };
+  }
+  function extras(level, add) {
+    if (!extraItems.length) return null;
+    const a = extrasAt(level), old = add.map(([i]) => level[i]);
+    for (const [i, lv] of add) level[i] = lv;
+    const b = extrasAt(level);
+    add.forEach(([i], n) => { level[i] = old[n]; });
+    const money = b.money.map((x, h) => x - a.money[h]), ordinary = b.ordinary - a.ordinary;
+    return { ordinary, hr: b.hr - a.hr, money, usd: ordinary + money.reduce((x, y) => x + y, 0) };
+  }
+
   return {
-    timeValue, prepShare, window: win, meanYears, items, needs, hazards, needIds, channelIds, E, people,
+    extras, timeValue, prepShare, window: win, meanYears, items, needs, hazards, needIds, channelIds, E, people,
     capProviders, refresh, total, delta, cost, prune, liveEvents: () => live.length, hazardOf: (e) => ev.hz[e],
     itemIndex: Object.fromEntries(items.map((it) => [it.id, it.i])),
     newLevel: () => new Int32Array(items.length),
@@ -2213,11 +2276,11 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
     }
     return t;
   };
-  const push = (add, c, d) => {
+  const push = (add, c, d, b) => {
     cumUpfront += c.upfront; cumCost += c.cost;
-    const value = d.usd + d.mmv;
+    const value = d.usd + d.mmv + (b ? b.usd : 0);
     const byHazard = W.hazards
-      .map((hz, h) => ({ id: hz.id, p: hz.p, per: hz.per, value: d.per[h][0] + d.per[h][2] }))
+      .map((hz, h) => ({ id: hz.id, p: hz.p, per: hz.per, value: d.per[h][0] + d.per[h][2] + (b ? b.money[h] : 0) }))
       .filter((x) => Math.abs(x.value) > 1e-12)
       .sort((a, b) => b.value - a.value);
     // The probability of the main hazard (yearly, or over two years for a
@@ -2228,6 +2291,8 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
       const need = c.cost - (value - top.value);
       breakEven = { hazard: top.id, per: top.per, probability: need <= 0 ? 0 : top.p * need / top.value, current: top.p };
     }
+    if (b && b.ordinary) byHazard.push({ id: 'ordinaryLife', value: b.ordinary });
+    if (b) byHazard.sort((x, y) => y.value - x.value);
     entries.push({
       items: add.map(([i, lv]) => {
         const it = W.items[i];
@@ -2237,7 +2302,10 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
       upfrontUsd: c.upfront, tiedUpUsd: c.tiedUp, setupHours: c.hours, costUsd: c.cost, costParts: c.parts,
       // Productive hours kept (not raised by any multiplier), the risk of
       // death averted, and the value of both in dollars.
-      hoursAverted: d.hr, micromorts: d.mm, valueUsd: value,
+      // With them, `ordinaryUsd`: the work it gains in ordinary life, and
+      // `moneyUsd`: the money it saves in disasters.
+      ...(b ? { ordinaryUsd: b.ordinary, ordinaryHours: b.hr, moneyUsd: b.usd - b.ordinary } : {}),
+      hoursAverted: d.hr + (b ? b.hr : 0), micromorts: d.mm, valueUsd: value,
       // The part of the value that is not a risk of death: lost work, and
       // what leaving costs.
       workUsd: d.usd,
@@ -2262,7 +2330,7 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
   function* finish(open) {
     const bestOf = new Map();
     for (const x of open) {
-      const i = x.add[0][0], ratio = ratioOf(x.hit.usd + x.hit.mmv, x.c.cost);
+      const i = x.add[0][0], ratio = ratioOf(valueOf(x), x.c.cost);
       if (!bestOf.has(i) || ratio > bestOf.get(i).ratio) bestOf.set(i, { x, ratio });
     }
     const rest = [];
@@ -2271,17 +2339,19 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
       const h = x.hit, f = factorOf(W, x.add), per = W.hazards.map(() => [0, 0, 0]);
       h.events.forEach((e, n) => { const q = per[W.hazardOf(e)]; for (let j = 0; j < 3; j++) q[j] += f * h.memo.ev[4 * n + j]; });
       const d = { usd: h.usd, mm: h.mm, mmv: h.mmv, hr: h.hr, per };
-      rest.push([ratioOf(d.usd + d.mmv, x.c.cost), x.add, x.c, d]);
+      rest.push([ratioOf(valueOf(x), x.c.cost), x.add, x.c, d, x.b]);
       for (const it of W.items) {
         if (!it.twins.includes(i) || level[it.i] !== level[i]) continue;
         const add = [[it.i, x.add[0][1]], ...x.add.slice(1)];
-        rest.push([rest[rest.length - 1][0], add, x.c, d]);
+        rest.push([rest[rest.length - 1][0], add, x.c, d, x.b]);
       }
     }
-    for (const [, add, c, d] of rest.sort((a, b) => b[0] - a[0])) push(add, c, d);
+    for (const [, add, c, d, b] of rest.sort((a, b) => b[0] - a[0])) push(add, c, d, b);
   }
   // Take an entry, and mark what it changes for the other candidates.
+  const valueOf = (x) => x.hit.usd + x.hit.mmv + (x.b ? x.b.usd : 0);
   const take = (add, c) => {
+    const b = W.extras(level, add);
     const d = W.delta(level, add, { commit: true, byHazard: true });
     if (quick) scaleBy(d, factorOf(W, add));
     const took = touched(add);
@@ -2303,7 +2373,7 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
       if (!hit.memo.redo) hit.memo.redo = new Uint8Array(E);
       for (const e of d.events) hit.memo.redo[e] = 1;
     }
-    push(add, c, d);
+    push(add, c, d, b);
   };
   for (;;) {
     const cands = candidates(W, level);
@@ -2315,9 +2385,9 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
         hit = { memo: {}, t: touched(add), items: add.map(([i]) => i), fresh: false, known: false };
         cache.set(key, hit);
       }
-      return { add, hit, c: costOf(W, level, add) };
+      return { add, hit, c: costOf(W, level, add), b: W.extras(level, add) };
     });
-    const ratioNow = (x) => ratioOf(x.hit.usd + x.hit.mmv, x.c.cost);
+    const ratioNow = (x) => ratioOf(valueOf(x), x.c.cost);
     const work = (x) => {
       const { hit } = x;
       const r = W.delta(level, x.add, { memo: hit.memo });
@@ -2344,7 +2414,7 @@ function* rankSteps(data, settings, { onEntry = null, reuse = true, quick = fals
     let best = null;
     for (const x of open) {
       if (!x.hit.fresh) continue;
-      const value = x.hit.usd + x.hit.mmv, ratio = ratioNow(x);
+      const value = valueOf(x), ratio = ratioNow(x);
       if (!best || ratio > best.ratio || (ratio === best.ratio && value > best.value)) best = { add: x.add, c: x.c, value, ratio };
     }
     const { add, c } = best;
@@ -2377,9 +2447,10 @@ function robustness(data, settings, order, { samples = 200, seed = 1, raw = fals
     if (quick) W.prune();
     order.forEach((step, n) => {
       const add = step.add.map(([id, lv]) => [W.itemIndex[id], lv]);
-      const c = costOf(W, level, add);
+      const c = costOf(W, level, add), b = W.extras(level, add);
       const d = W.delta(level, add, { commit: true });
       if (quick) scaleBy(d, factorOf(W, add));
+      if (b) d.usd += b.usd;
       ratios[n].push(ratioOf(d.usd + d.mmv, c.cost));
       // For checking averages: total value and total cost over the samples.
       if (sums) { sums[n] ||= { value: 0, cost: 0 }; sums[n].value += d.usd + d.mmv; sums[n].cost += c.cost; }
