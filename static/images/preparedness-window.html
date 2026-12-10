@@ -121,10 +121,10 @@ body.dark .legend { color: #999; }
 .prow .hour input[data-f="survivalYears"] { width: 7.5em; }
 @media (max-width: 480px) { .prow .hour { white-space: normal; } }
 .field.catastrophe { justify-content: flex-start; gap: 8px; }
-.panel.values { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; }
-.panel.values h3 { flex-basis: 100%; margin: 0; }
-.panel.values .field { margin: 0; gap: 8px; }
-.panel.values select { max-width: none; width: auto; }
+/* A list's own settings, under its members' figures. */
+.values { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin: 10px 0 0; }
+.values .field { margin: 0; gap: 8px; }
+.field.budget { justify-content: flex-start; gap: 8px; margin: 10px 0 0; }
 .field.catastrophe input { width: 70px; }
 .prow .remove { margin-left: auto; padding: 2px 8px; font-weight: 400; }
 .pflags { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 12px; }
@@ -253,13 +253,11 @@ body.dark .part { box-shadow: inset -1px 0 0 #1c1c1c; }
 .mode input { position: absolute; opacity: 0; pointer-events: none; }
 .mode label:has(input:focus-visible) { outline: 2px solid #2a6fdb; outline-offset: -2px; }
 .mode-note { margin: 0 0 12px; }
-.part { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #666; margin: 0 0 8px; }
-.panel.values.common { margin: 12px 0 0; }
 .prow .who { font-weight: 600; font-size: 14px; min-width: 120px; }
 .panel.chart .field.catastrophe { margin-top: 10px; }
 .hour input[data-f="qalyUsd"] { width: 92px; }
 body.dark .mode { border-bottom-color: #444; }
-body.dark .mode label, body.dark .part { color: #999; }
+body.dark .mode label { color: #999; }
 body.dark .mode label.on, body.dark .mode label:hover { color: inherit; }
 </style>
 </head>
@@ -267,7 +265,7 @@ body.dark .mode label.on, body.dark .mode label:hover { color: inherit; }
 <div class="summary" id="window-note"></div>
 <div id="controls"></div>
 <div class="summary" id="summary"></div>
-<div class="export" id="export"><button type="button" id="copy-list">Copy the list as text</button><button type="button" id="download-list">Download it</button><button type="button" id="copy-link">Copy a link to these settings</button></div>
+<div class="export" id="export"><button type="button" id="copy-list">Copy the list as text</button><button type="button" id="download-list">Download it</button><button type="button" id="copy-link">Copy a link to these settings</button><button type="button" id="reset">Reset all settings</button></div>
 <div class="meta">Click an entry for details. Tick what you already have and the rest is re-ranked.</div>
 <div class="table-wrap" id="output"></div>
 <script type="module">
@@ -3185,7 +3183,7 @@ const HAZARD_LABEL = (id) => (id === 'ordinaryLife' ? 'Ordinary life' : DATA.haz
 // cost the engine returns is a total over it.
 const WINDOW = DATA.window || null;
 const windowText = () => (WINDOW
-  ? `This list values what happens between the start of ${WINDOW.startYear} and superintelligence, taken to arrive at the end of ${WINDOW.startYear + Math.max(...WINDOW.horizons) - 1}. Nothing after that is counted, ${forSelf() ? 'except what surviving it is worth to each member, which you can set under Who lives here' : 'unless you enter a value for surviving it'}. Every cost and benefit below is a total over that window, not a yearly figure.`
+  ? `This list values what happens between the start of ${WINDOW.startYear} and superintelligence, taken to arrive at the end of ${WINDOW.startYear + Math.max(...WINDOW.horizons) - 1}. Nothing after that is counted, except what surviving it is worth, which each list lets you set for each member. Every cost and benefit below is a total over that window, not a yearly figure.`
   : '');
 
 // The engine holds a hazard's figure as a yearly probability, or, for a form
@@ -3257,10 +3255,9 @@ const HELP = {
   riskView: 'Moves the chance of every cause tied to AI together, from the best estimate in the middle towards the low end (optimistic) or the high end (pessimistic) of its own range. A chance you typed yourself stays as you typed it.',
   budget: 'How much you are willing to spend upfront. A line in the list marks where the running total crosses it.',
   reset: 'Go back to the default settings. Everything you changed will be cleared.',
-  'survive-title': 'The risk of being killed by one of the causes above, for one person: the average of the household. Ordinary causes of death are left out. An existential catastrophe is not among the causes; you can enter its chance under Who lives here.',
+  'survive-title': 'The risk of being killed by one of the causes above, for one person: the average of the household. Ordinary causes of death are left out. An existential catastrophe is not among the causes; you can enter its chance under their chart.',
   'loss-title': 'What each consequence is expected to cost a household that has not prepared, in US dollars: the work lost, at each member\'s hour value, and, for the deaths it brings, the value of surviving past superintelligence if you enter one. Where several failures, such as no electricity and no internet, fall on the same days, those days are counted once and shared between them.',
   'haz-title': 'The chance that each event happens at least once before superintelligence, taken to arrive at the end of 2028. Type over any number to use your own; an asterisk marks the ones you changed. A dagger marks a hazard still on the earlier research.',
-  'copy-probs': 'Copy the probabilities as text, to keep or to compare with someone else\'s.',
   'copy-list': 'Copy the ranked list, with your settings, as plain text.',
   'download-list': 'Save the ranked list, with your settings, as a text file.',
   'copy-link': 'Copy a link that opens this page with your current settings. The settings travel in the link itself.',
@@ -3307,11 +3304,12 @@ function memberValueText(out, p = {}) {
     : 'Does not work: counts through the working days the others lose when this member is ill, in need or dies.') + (y > 0 ? ` Surviving past superintelligence is worth ${whole(y * out.workYearUsd)}, if there is no existential catastrophe.` : '');
 }
 
-const catastropheField = () => `<div class="field catastrophe"><label for="catastropheChance">Chance of an existential catastrophe (%)</label><input type="number" id="catastropheChance" min="0" max="100" step="1" value="${settings.catastropheChance ? Number((100 * settings.catastropheChance).toPrecision(4)) : ''}" placeholder="0"></div>`;
-const ORG_MEMBERS_TEXT = 'The list values the working hours each member keeps before the window ends, at their hour value; the settings under Values let you count more. A death costs the hours left until then, and the value of surviving if you enter one, less the chance of a catastrophe; illness and days without something needed cost the work they stop.';
-// Who lives here, the same in both lists; and, for the list shown, what each
-// member is worth (`worth`).
-function peoplePanels() {
+const catastropheField = () => `<div class="field catastrophe"><label for="catastropheChance">Chance that superintelligence ends in an existential catastrophe (%)</label><input type="number" id="catastropheChance" min="0" max="100" step="1" value="${settings.catastropheChance ? Number((100 * settings.catastropheChance).toPrecision(4)) : ''}" placeholder="0"></div>`;
+const ORG_MEMBERS_TEXT = 'The list values the working hours each member keeps before the window ends, at their hour value. A death costs the hours left until then, and the value of surviving if you enter one, less the chance of an existential catastrophe; illness and days without something needed cost the work they stop.';
+// The household, the same in both lists (`people`, with `budget`, the field
+// for it); and, for the list shown, its values: what each member is worth and
+// the list's own settings (`worth`, with `fields`).
+function peoplePanels(budget, fields) {
   const s = settings, worth = [];
   const rows = s.people.map((p, i) => {
     const child = p.age === 'child';
@@ -3340,13 +3338,15 @@ function peoplePanels() {
       <div class="pflags">${flags}</div>
     </div>`;
   }).join('');
-  return { people: `<div class="panel people"><h3>Who lives here</h3>
+  return { people: `<div class="panel people"><h3>Your household</h3>
     ${rows}
     <div class="field"><button type="button" id="add-person">Add a person</button><span></span></div>
+    ${budget}
     <div class="meta">The list assumes ${HOME_TEXT}.</div>
-  </div>`, worth: `<div class="panel people worth"><h3>What each member is worth</h3>
+  </div>`, worth: `<div class="panel people worth"><h3>Values</h3>
     ${worth.join('')}
-    <div class="meta">${forSelf() ? 'The list values what you would pay to keep each member from dying, from falling ill and from going without what they need before the window ends, and the money a disaster would cost you. A death costs the time left before superintelligence and what surviving it is worth, less the chance of a catastrophe. A member\'s work doesn\'t count.' : ORG_MEMBERS_TEXT}</div>
+    <div class="values">${fields}</div>
+    <div class="meta">${forSelf() ? 'The list values what you would pay to keep each member from dying, from falling ill and from going without what they need before the window ends, and the money a disaster would cost you. A death costs the time left before superintelligence and what surviving it is worth, less the chance of an existential catastrophe. A member\'s work doesn\'t count.' : ORG_MEMBERS_TEXT}</div>
   </div>` };
 }
 
@@ -3363,13 +3363,13 @@ function controls() {
   // The two lists are tabs: radio buttons, so that the keyboard moves between
   // them. What each list is stands under the tabs.
   const mode = (value, label) => `<label${(value === 'personal') === mine ? ' class="on"' : ''}><input type="radio" name="mode" value="${value}"${(value === 'personal') === mine ? ' checked' : ''}> ${label}</label>`;
-  const members = peoplePanels();
-  // First what is the same in both lists: who lives here, the causes and their
-  // chances, and the budget. Then the tabs, and under them what differs: what
-  // each member is worth, what else counts, and what the causes would cost.
-  // The summary and the list follow, outside this box.
+  const members = peoplePanels(`<div class="field budget"><label for="budget">Budget, upfront ($)</label><input type="number" id="budget" min="0" step="50" value="${s.budget ?? ''}"></div>`,
+    hide(chk('ordinaryLife', 'Count usefulness in ordinary life', s.ordinaryLife), mine) + hide(numf('prepWorkShare', 'Share of preparation time taken from work (%)', Math.round(100 * (s.prepWorkShare ?? 0.5)), 5, 100), mine) + pay('ownHourUsd', 'An hour of your own time ($)', 1));
+  // First what is the same in both lists: the household, and the causes and
+  // their chances. Then the tabs, and under them what differs: the list's
+  // values and what the causes would cost. The summary and the list follow,
+  // outside this box.
   $('controls').innerHTML = `
-  <div class="part">The same in both lists</div>
   <div class="panels">
     ${members.people}
   </div>
@@ -3379,25 +3379,15 @@ function controls() {
     <div class="meta">Drag a column, or type over its number.</div>
     <div class="cols-wrap"><div class="cols" id="hazards"></div></div>
     ${catastropheField()}
-    <div class="field" style="margin-top:8px"><button type="button" id="copy-probs">Copy the chances</button><input type="text" id="probs-text" readonly style="flex:1;display:none"></div>
   </div>
   <details class="panel" id="cause-panel"${s.showCauses ? ' open' : ''}>
     <summary>What each cause does</summary>
     <div id="causes"></div>
   </details>
-  <div class="panel values common">
-    ${numf('budget', 'Budget, upfront ($)', s.budget ?? '', 50)}
-    <div class="field"><span></span><button type="button" id="reset">Reset all settings</button></div>
-  </div>
   <div class="mode" role="radiogroup" aria-label="Which list">${mode('impartial', 'Impartial')}${mode('personal', 'Personal')}</div>
   <div class="meta mode-note">${esc(HELP[`mode.${mine ? 'personal' : 'impartial'}`])}</div>
   <div class="panels">
     ${members.worth}
-    <div class="panel values"><h3>Values</h3>
-      ${hide(chk('ordinaryLife', 'Count usefulness in ordinary life', s.ordinaryLife), mine)}
-      ${hide(numf('prepWorkShare', 'Share of preparation time taken from work (%)', Math.round(100 * (s.prepWorkShare ?? 0.5)), 5, 100), mine)}
-      ${pay('ownHourUsd', 'An hour of your own time ($)', 1)}
-    </div>
   </div>
   <div class="panel chart">
     <h3 id="loss-title">What the causes would cost you</h3>
@@ -3565,18 +3555,20 @@ const LOSS_LABEL = { distraction: 'Worry and distraction', coworkers: 'Colleague
   payments: 'No payments or bank access', power: 'No electricity', medication: 'No medicines', emergencyCare: 'No ambulance or hospital',
   warmth: 'No heating', cooling: 'No cooling', cookOut: 'No way to cook', fuel: 'No vehicle fuel', water: 'No safe tap water',
   sanitation: 'No working toilet', income: 'No income', relocation: 'Having to live elsewhere' };
-let lossBase = null, lossKey = '';
+// The losses worked out since the page opened, by household: each tab keeps
+// its own, so that going back to one asks the engine nothing.
+const lossesMade = new Map();
 const homeOf = ({ riskView, probabilities, outlook, owned, prepWorkShare, ordinaryLife, moneyLost, people, ...home }) => ({ ...home, people: people.map(({ name, ...p }) => p) });
 const countsSurvival = () => (forSelf() ? settings.people.some((p) => survivingOf(p) > 0) : settings.people.some((p) => p.survivalYears > 0));
-function lossesNow() {
-  const key = JSON.stringify(homeOf(settings));
-  if (key !== lossKey) {
-    lossKey = key;
-    const ready = READY && [READY, READY.personal].find((x) => x && x.losses && sameSettings(homeOf(settings), homeOf(x.settings || DATA.defaults)));
-    lossBase = ready ? ready.losses : losses(DATA, { ...settings, riskView: 0, probabilities: {} });
+function lossesOf(s) {
+  const key = JSON.stringify(homeOf(s));
+  if (!lossesMade.has(key)) {
+    const ready = READY && [READY, READY.personal].find((x) => x && x.losses && sameSettings(homeOf(s), homeOf(x.settings || DATA.defaults)));
+    keep(lossesMade, key, ready ? ready.losses : losses(DATA, { ...s, riskView: 0, probabilities: {} }));
   }
-  return lossBase;
+  return lossesMade.get(key);
 }
+const lossesNow = () => lossesOf(settings);
 const lossUsd = (x) => (x > 0 && x < 1 ? 'under $1' : whole(x >= 1000 ? Number(x.toPrecision(3)) : x));
 function lossRows() {
   const base = lossesNow(), now = chancesNow();
@@ -4106,10 +4098,12 @@ function fit() {
 // and the engine stays as fast as it has become. (A tab in the background is
 // given little of the computer and may take many times longer.)
 const SLICE_MS = 12;
-let queued = null;
+// More than one list may be worked out at a time (the one shown, and the
+// other tab's unseen), so the slices wait in a line.
+const queued = [];
 const channel = typeof MessageChannel === 'undefined' ? null : new MessageChannel();
-if (channel) channel.port1.onmessage = () => { const f = queued; queued = null; if (f) f(); };
-const soon = (f) => { if (channel) { queued = f; channel.port2.postMessage(0); } else setTimeout(f, 0); };
+if (channel) channel.port1.onmessage = () => { const f = queued.shift(); if (f) f(); };
+const soon = (f) => { if (channel) { queued.push(f); channel.port2.postMessage(0); } else setTimeout(f, 0); };
 // How many lists have been finished.
 let finished = 0;
 // Run `steps` to the end unless `live` says to stop; `seen` is given what it
@@ -4150,35 +4144,74 @@ function heads() {
   memberValues();
 }
 
-// The list for the starting settings, worked out when the page was built.
-const sameSettings = (a, b) => {
+// The settings a list depends on, as text: two sets of settings with the same
+// text have the same list.
+const listKey = (s) => {
   const plain = (x) => (Array.isArray(x) ? x.map(plain) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().filter((k) => x[k] !== undefined && x[k] !== null && x[k] !== '' && x[k] !== false).map((k) => [k, plain(x[k])])) : x);
-  const of = (s) => { const { budget, showCauses, ...rest } = s; return JSON.stringify(plain(rest)); };
-  return of(a) === of(b);
+  const { budget, showCauses, ...rest } = s;
+  return JSON.stringify(plain(rest));
 };
+const sameSettings = (a, b) => listKey(a) === listKey(b);
+// The list for the starting settings, worked out when the page was built.
+const readyFor = (s) => { const x = READY && [READY, READY.personal].find((y) => y && sameSettings(s, y.settings || DATA.defaults)); return x ? x.result : null; };
+// The lists worked out since the page opened, by their settings: the last few.
+// The other tab's list is among them (`other`), so that a tab opens at once.
+const KEPT = 6;
+function keep(map, key, value) {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > KEPT) map.delete(map.keys().next().value);
+}
+const listsMade = new Map();
+// The other tab's list while it is being worked out, unseen: { key, wanted },
+// `wanted` being the job that is waiting for it, if the reader has opened that
+// tab meanwhile.
+let other = null;
+const otherTab = (s) => ({ ...JSON.parse(JSON.stringify(s)), mode: s.mode === 'personal' ? DATA.defaults.mode : 'personal' });
+function ahead() {
+  const s = otherTab(settings), key = listKey(s);
+  if (readyFor(s) || listsMade.has(key) || (other && other.key === key)) return;
+  const mine = other = { key, wanted: 0 };
+  setTimeout(() => inSlices(rankSteps(DATA, s, { quick: true }), () => other === mine, () => {}, (r) => {
+    keep(listsMade, key, r);
+    other = null;
+    // Its losses too, which the tab's chart needs.
+    lossesOf(s);
+    if (mine.wanted === job) { show(r, s); save(); finished++; ahead(); }
+  }), 250);
+}
 
 let warmed = false;
 function compute() {
   const mine = ++job;
   const live = () => mine === job;
-  // The page comes with both lists worked out for the starting settings.
-  const ready = READY && [READY, READY.personal].find((x) => x && sameSettings(settings, x.settings || DATA.defaults));
+  const key = listKey(settings);
+  // A list being worked out unseen for other settings than these or the other tab's is dropped.
+  if (other && other.key !== key && other.key !== listKey(otherTab(settings))) other = null;
+  // The page comes with both lists worked out for the starting settings, and
+  // keeps the ones it has worked out since.
+  const ready = readyFor(settings) || listsMade.get(key);
   if (ready) {
-    show(ready.result, JSON.parse(JSON.stringify(settings)));
+    show(ready, JSON.parse(JSON.stringify(settings)));
     save();
     finished++;
     // Rank once unseen, so that the engine is fast by the first change.
     if (!warmed) { warmed = true; setTimeout(() => { if (live()) inSlices(rankSteps(DATA, { ...settings, riskView: 0.1 }, { quick: true }), live, () => {}, () => {}); }, 200); }
+    ahead();
     return;
   }
   warmed = true;
   if (!result) $('summary').textContent = 'Working…';
   else $('output').style.opacity = '0.5';
+  // This list is already being worked out unseen: it is shown when it is done.
+  if (other && other.key === key) { other.wanted = mine; return; }
   const mySettings = JSON.parse(JSON.stringify(settings));
   inSlices(rankSteps(DATA, mySettings, { quick: true }), live, (r) => show(r, mySettings), (r) => {
+    keep(listsMade, key, r);
     show(r, mySettings);
     save();
     finished++;
+    ahead();
   });
 }
 
@@ -4186,9 +4219,11 @@ function changed() {
   settingsTouched = true;
   readControls();
   noteWindow();
-  $('summary').textContent = 'Working…';
   clearTimeout(timer);
   job++;
+  // A list that is at hand is shown at once.
+  if (readyFor(settings) || listsMade.has(listKey(settings))) { compute(); return; }
+  $('summary').textContent = 'Working…';
   timer = setTimeout(compute, 60);
 }
 
@@ -4268,12 +4303,6 @@ $('controls').addEventListener('click', (ev) => {
     settings.probabilities = {};
     $('riskView').value = 0;
     changed();
-  } else if (t.id === 'reset') {
-    settings = defaultSettings(DATA);
-    settingsTouched = true;
-    open = {};
-    controls();
-    compute();
   } else if (t.id === 'add-person') {
     readControls();
     settings.people.push({ id: nextId(), age: 'adult' });
@@ -4287,16 +4316,6 @@ $('controls').addEventListener('click', (ev) => {
     for (const id of Object.keys(settings.owned || {})) if (id.split('@')[1] === key) delete settings.owned[id];
     controls();
     changed();
-  } else if (t.id === 'copy-probs') {
-    // The probabilities in use, as text, by hazard: percent before superintelligence, as the
-    // panel shows them.
-    const text = JSON.stringify(Object.fromEntries(Object.entries(chancesNow()).filter(([id]) => !DATA.hazards[id].everyday).map(([id, p]) => [id, Number((100 * shown(id, p)).toPrecision(3))])));
-    const box = $('probs-text');
-    box.value = text;
-    box.style.display = '';
-    box.select();
-    const done = () => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy the chances'; }, 1500); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => {});
   }
 });
 $('controls').addEventListener('toggle', () => {
@@ -4321,6 +4340,15 @@ $('output').addEventListener('change', (ev) => {
   compute();
 });
 $('export').addEventListener('click', (ev) => {
+  if (ev.target.id === 'reset') {
+    settings = defaultSettings(DATA);
+    settingsTouched = true;
+    open = {};
+    controls();
+    noteWindow();
+    compute();
+    return;
+  }
   if (!result) return;
   if (ev.target.id === 'copy-link') copy(shareLink(), ev.target);
   else if (ev.target.id === 'copy-list') copy(listText(), ev.target);
