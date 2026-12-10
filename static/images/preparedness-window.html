@@ -122,7 +122,7 @@ body.dark .legend { color: #999; }
 @media (max-width: 480px) { .prow .hour { white-space: normal; } }
 .field.catastrophe { justify-content: flex-start; gap: 8px; }
 .panel.values { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; }
-.panel.values h3, .panel.values .meta { flex-basis: 100%; margin: 0; }
+.panel.values h3 { flex-basis: 100%; margin: 0; }
 .panel.values .field { margin: 0; gap: 8px; }
 .panel.values select { max-width: none; width: auto; }
 .field.catastrophe input { width: 70px; }
@@ -245,12 +245,22 @@ body.dark .part { box-shadow: inset -1px 0 0 #1c1c1c; }
 
 /* Whom the list is for. */
 [hidden] { display: none !important; }
-.mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 12px; font-size: 14px; }
-.mode > span { color: #666; }
-.mode label { cursor: help; display: inline-flex; align-items: center; gap: 5px; }
-.mode input { margin: 0; }
-.field input#qalyUsd { width: 92px; }
-body.dark .mode > span { color: #999; }
+/* The two lists, as tabs: radio buttons whose labels are the tabs. */
+.mode { display: flex; gap: 4px; margin: 26px 0 10px; border-bottom: 1px solid #ddd; font-size: 15px; }
+.mode label { cursor: pointer; padding: 8px 18px; margin-bottom: -1px; border-bottom: 3px solid transparent; color: #666; font-weight: 600; }
+.mode label.on { color: inherit; border-bottom-color: #2a6fdb; }
+.mode label:hover { color: inherit; }
+.mode input { position: absolute; opacity: 0; pointer-events: none; }
+.mode label:has(input:focus-visible) { outline: 2px solid #2a6fdb; outline-offset: -2px; }
+.mode-note { margin: 0 0 12px; }
+.part { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #666; margin: 0 0 8px; }
+.panel.values.common { margin: 12px 0 0; }
+.prow .who { font-weight: 600; font-size: 14px; min-width: 120px; }
+.panel.chart .field.catastrophe { margin-top: 10px; }
+.hour input[data-f="qalyUsd"] { width: 92px; }
+body.dark .mode { border-bottom-color: #444; }
+body.dark .mode label, body.dark .part { color: #999; }
+body.dark .mode label.on, body.dark .mode label:hover { color: inherit; }
 </style>
 </head>
 <body>
@@ -511,8 +521,9 @@ const annuity = (r, n) => (n <= 0 ? 0 : r > 0 ? (1 - Math.pow(1 + r, -n)) / r : 
 // WELLBYs (one point of well-being, on a scale from 0 to 10, for one person for
 // one year), of which `wellbysPerQaly` make a QALY. A wholly lost day is a day
 // ten points lower: `ownHd` and `hd` are its QALYs and `ownDv` and `dv` their
-// value at what the reader would pay for one. `hv` is what an hour of a grown
-// member's own time is worth to them. Work is not counted.
+// value at what the reader would pay for a QALY of that member (`qaly`: the
+// member's `qalyUsd`, or the data's). `hv` is what an hour of a grown member's
+// own time is worth to them. Work is not counted.
 function valuePeople(people, ctx) {
   const { timeValue, hoursPerYear, careShare } = ctx;
   if (ctx.personal) {
@@ -524,7 +535,8 @@ function valuePeople(people, ctx) {
       p.hour = p.age === 'child' ? 0 : ctx.personal.ownHourUsd;
       p.yearUsd = 0;
       p.ownHd = p.hd = 10 / 365 / ctx.personal.wellbysPerQaly;
-      p.ownDv = p.dv = ctx.personal.qalyUsd * p.hd;
+      p.qaly = typeof p.qalyUsd === 'number' && p.qalyUsd >= 0 ? p.qalyUsd : ctx.personal.qalyUsd;
+      p.ownDv = p.dv = p.qaly * p.hd;
       p.hv = p.hour;
     }
     return people;
@@ -808,7 +820,7 @@ function buildWorld(m, settings, quick = false) {
   // age, the QALYs that surviving the window is worth at each age unless the
   // reader gives their own, and the WELLBYs that make a QALY.
   const paid = (key) => (typeof settings[key] === 'number' && settings[key] >= 0 ? settings[key] : pick(`personal.${key}`));
-  const personal = settings.mode === 'personal' ? { qalyUsd: paid('qalyUsd'), ownHourUsd: paid('ownHourUsd'), wellbysPerQaly: pick('personal.wellbysPerQaly'), ...Object.fromEntries(BY_AGE.map((k) => [k, Object.fromEntries(AGES.map((a) => [a, pick(`personal.${k}.${a}`)]))])) } : null;
+  const personal = settings.mode === 'personal' ? { qalyUsd: pick('personal.qalyUsd'), ownHourUsd: paid('ownHourUsd'), wellbysPerQaly: pick('personal.wellbysPerQaly'), ...Object.fromEntries(BY_AGE.map((k) => [k, Object.fromEntries(AGES.map((a) => [a, pick(`personal.${k}.${a}`)]))])) } : null;
   if (personal) for (const [k, v] of [...Object.entries(personal).filter(([k]) => !BY_AGE.includes(k)), ...BY_AGE.flatMap((k) => AGES.map((a) => [`${k}.${a}`, personal[k][a]]))]) if (!(v >= 0) || (k === 'wellbysPerQaly' && !(v > 0))) throw new Error(`the personal list needs personal.${k} in the data`);
   valuePeople(people, { timeValue, hoursPerYear: pick('hoursPerYear') || 1800, careShare, personal });
   // Without a window, a death is taken to cost this many years of the
@@ -872,13 +884,13 @@ function buildWorld(m, settings, quick = false) {
     const q = people[t], o = othersOf[t];
     // In the personal list the time left counts at the quality of a year of
     // life at the member's age, and surviving is worth `survivalQalys` QALYs:
-    // the reader's one figure for every member, or the data's for the member's
-    // age (an ordinary life from the end of the window on). Both at the
-    // reader's price for a QALY. The second figure is the QALYs before the end.
+    // the reader's figure for the member, or the data's for their age (an
+    // ordinary life from the end of the window on). Both at the reader's price
+    // for a QALY of that member. The second figure is the QALYs before the end.
     if (personal) {
       const before = personal.yearQuality[q.age] * rem / 365;
-      const after = typeof settings.survivalQalys === 'number' && settings.survivalQalys >= 0 ? settings.survivalQalys : personal.survivalQalys[q.age];
-      return [personal.qalyUsd * (before + after * noCatastrophe), before];
+      const after = typeof q.survivalQalys === 'number' && q.survivalQalys >= 0 ? q.survivalQalys : personal.survivalQalys[q.age];
+      return [q.qaly * (before + after * noCatastrophe), before];
     }
     const raised = (d) => { let x = d; for (const [ex, D] of segs) x += ex * Math.min(d, D); return x; };
     const D = Math.min(deathWorkDays, rem);
@@ -1625,7 +1637,7 @@ function buildWorld(m, settings, quick = false) {
   for (const it of items) if (it.person !== undefined) it.siblings = items.filter((x) => x.baseId === it.baseId && x !== it).map((x) => x.i);
   // Copies for an earlier member who is alike in every way: worth the same until
   // one of the two is taken, while both have the same things (`sameThings`).
-  const alike = people.map((p) => JSON.stringify([p.age, p.flags, p.hour, p.hoursYear, p.survivalYears || 0]));
+  const alike = people.map((p) => JSON.stringify([p.age, p.flags, p.hour, p.hoursYear, p.survivalYears || 0, p.qalyUsd ?? null, p.survivalQalys ?? null]));
   for (const it of items) it.twins = it.person === undefined || it.person === holder ? [] : it.siblings.filter((s) => items[s].person < it.person && alike[items[s].person] === alike[it.person] && items[s].applicable);
   // An item that requires a capability is touched by whatever provides it.
   for (const it of items) {
@@ -3053,9 +3065,13 @@ function migrate(old) {
   }
   delete s.household;
   delete s.survivalUsd;
-  // For some hours on 10 December 2026 the personal list asked each member's
-  // value of surviving; it is one figure for the household.
-  for (const p of s.people || []) delete p.survivalQalys;
+  // Until 10 December 2026 the personal list had one price of a year of life
+  // for the household, and for some hours one value of surviving: each member
+  // without a figure of their own takes them.
+  for (const k of ['qalyUsd', 'survivalQalys']) {
+    if (typeof s[k] === 'number') for (const p of s.people || []) p[k] ??= s[k];
+    delete s[k];
+  }
   // Settings from before the list was valued over the fixed window carry
   // the reader's AI timeline and may carry yearly fields: both are dropped.
   delete s.ai;
@@ -3169,7 +3185,7 @@ const HAZARD_LABEL = (id) => (id === 'ordinaryLife' ? 'Ordinary life' : DATA.haz
 // cost the engine returns is a total over it.
 const WINDOW = DATA.window || null;
 const windowText = () => (WINDOW
-  ? `This list values what happens between the start of ${WINDOW.startYear} and superintelligence, taken to arrive at the end of ${WINDOW.startYear + Math.max(...WINDOW.horizons) - 1}. Nothing after that is counted, ${forSelf() ? 'except what surviving it is worth, which you can set under Values' : 'unless you enter a value for surviving it'}. Every cost and benefit below is a total over that window, not a yearly figure.`
+  ? `This list values what happens between the start of ${WINDOW.startYear} and superintelligence, taken to arrive at the end of ${WINDOW.startYear + Math.max(...WINDOW.horizons) - 1}. Nothing after that is counted, ${forSelf() ? 'except what surviving it is worth to each member, which you can set under Who lives here' : 'unless you enter a value for surviving it'}. Every cost and benefit below is a total over that window, not a yearly figure.`
   : '');
 
 // The engine holds a hazard's figure as a yearly probability, or, for a form
@@ -3226,12 +3242,12 @@ const HELP = {
   'p.powerDependent': 'Relies on a device that needs electricity, such as an oxygen concentrator or a CPAP machine. Adds a battery and a power plan for it.',
   'p.infant': 'Under about one year old, so needs formula or other infant food that the household\'s ordinary food can\'t replace.',
   'p.survivalYears': 'How many years of this person\'s work today are worth as much to the world as their being alive after superintelligence arrives, if there is no existential catastrophe. A year is worth their hours of work a year times their $/hour; for a member who does not work, it is a year of full-time work. It is added to the work that their death would cost before then. Left empty, only that work counts.',
-  survivalQalys: 'What being alive after superintelligence arrives is worth to each of you, if there is no existential catastrophe, in years of life in full health today (QALYs): the present value of everything that comes after. Life then may be far longer and better than now, or not, and nobody knows: put your own figure. A death before then costs this, as well as the time left until then. Left empty, it is the years of an ordinary life from then on at each member\'s age, with later years counted for less (3% a year): about 26 for a child under 15, 20 from 15 to 59, 10 from 60 to 74 and 5 from 75 on.',
+  'p.survivalQalys': 'What being alive after superintelligence arrives is worth to this person, if there is no existential catastrophe, in years of life in full health today (QALYs): the present value of everything that comes after. Life then may be far longer and better than now, or not, and nobody knows: put your own figure. A death before then costs this, as well as the time left until then. Left empty, it is the years of an ordinary life from then on at their age, with later years counted for less (3% a year): about 26 for a child under 15, 20 from 15 to 59, 10 from 60 to 74 and 5 from 75 on.',
   'p.hoursPerYear': 'How many hours this member works in a year. With the hour value it sets what a lost day, or a death, costs. Enter 0 for a member who does not work: they then count only through the working days the others lose when they are ill, in need or die. If you leave the box empty, the list uses 1,800 hours, or 0 for a member under 15.',
   'add-person': 'Add another member. Shared items (water, food, a stove) are bought once for the household; personal items (respirators, vaccinations, a go-bag) become one entry per member.',
   'mode.impartial': 'The impartial list is for an organisation that wants to protect its staff. The question is what each item is worth paying for, counting the work the staff would otherwise lose. What the organisation pays and what it gets back are both in its own dollars.',
   'mode.personal': 'The personal list is for you and the people you live with. The question is what each item is worth to you. Deaths, illness and hardship are counted in years of life in full health, at what you would pay for one, and the money a disaster would cost you counts as money. Work is not counted.',
-  qalyUsd: 'What you would pay for one more year of life in full health, or for two more years at half that quality: a quality-adjusted life year, or QALY. Everything but money is counted in it. A death costs the time left before superintelligence, at the quality of life usual at the member\'s age, and what surviving it is worth, which you set in the next box. Illness, injury and days without power, water and the like cost a part of the year they fall in. The starting figure is the one the US government uses to weigh health rules: $726,000 in 2025 dollars (Department of Health and Human Services, 2026).',
+  'p.qalyUsd': 'What you would pay for one more year of this person\'s life in full health, or for two more years at half that quality: a quality-adjusted life year, or QALY. Everything of theirs but money is counted in it. A death costs the time left before superintelligence, at the quality of life usual at their age, and what surviving it is worth to them, which you set in the next box. Illness, injury and days without power, water and the like cost a part of the year they fall in. The starting figure is the one the US government uses to weigh health rules: $726,000 in 2025 dollars (Department of Health and Human Services, 2026).',
   ownHourUsd: 'What an hour of your own time is worth to you. All the time an item takes to buy, set up and keep up is charged at it. The starting figure is the US government\'s value of an hour of unpaid time (2026).',
   prepWorkShare: 'Of the hours you would spend buying, setting up and maintaining things, the share you would otherwise have spent working. Only that share is counted as a cost; the rest comes out of your free time, which this list does not value. The default is 50%.',
   ordinaryLife: 'Some items are also useful when nothing goes wrong: an air purifier, good sleep away from home, fewer days of ordinary flu. If you tick this, the working time an item gains you in ordinary life before the window ends is added to its benefit, the small chance of preventing a house fire or an accident included; nothing it does after that counts. If not, only what it does in a disaster or against crime with AI counts.',
@@ -3263,7 +3279,6 @@ const COLUMN_HELP = {
   for: 'What share of its benefit comes from each risk. Point at a segment to see which risk it is and its share; click a bar for all of them. If you count usefulness in ordinary life, a second bar shows it to the same scale: the longer of the two fills the column.',
 };
 const OWN_HELP = {
-  'survive-title': 'The risk of being killed by one of the causes above, for one person: the average of the household. Ordinary causes of death are left out. An existential catastrophe is not among the causes; you can enter its chance under Values.',
   'loss-title': 'What each consequence is expected to cost a household that has not prepared, in US dollars: the illness and hardship, at what you would pay for a year of life in full health, and, for the deaths it brings, the time left before superintelligence and what surviving it is worth. Where several failures, such as no electricity and no internet, fall on the same days, those days are counted once and shared between them.',
 };
 const OWN_COLUMN_HELP = {
@@ -3272,13 +3287,19 @@ const OWN_COLUMN_HELP = {
   for: 'What share of its benefit comes from each risk. Point at a segment to see which risk it is and its share; click a bar for all of them.',
 };
 const columnHelp = (key) => (forSelf() && OWN_COLUMN_HELP[key]) || COLUMN_HELP[key] || '';
+// The personal list, for a member: the price of a year of their life in full
+// health, and what surviving past superintelligence is worth to them, in
+// QALYs: the reader's figures, or the data's (for surviving, an ordinary life
+// at their age).
+const qalyOf = (p) => p.qalyUsd ?? DATA.parameters['personal.qalyUsd'];
+const survivingOf = (p) => p.survivalQalys ?? DATA.parameters[`personal.survivalQalys.${p.age}`];
 const personName = (p, i) => (p.name && p.name.trim()) || `person ${i + 1}`;
 const nextId = () => 1 + Math.max(0, ...settings.people.map((p) => Number(p.id) || 0));
 
 function memberValueText(out, p = {}) {
   if (forSelf()) {
-    const q = DATA.parameters[`personal.yearQuality.${p.age}`];
-    return `A year of life before superintelligence is worth ${whole(Number((q * ownPrice('qalyUsd')).toPrecision(3)))}: at this age, ${q} of a year in full health.`;
+    const q = DATA.parameters[`personal.yearQuality.${p.age}`], round = (x) => whole(Number(x.toPrecision(3)));
+    return `A year of life before superintelligence is worth ${round(q * qalyOf(p))}: at this age, ${q} of a year in full health. Surviving past it is worth ${round(survivingOf(p) * qalyOf(p))}, if there is no existential catastrophe.`;
   }
   const y = Number(p.survivalYears) || 0;
   return (out.worker
@@ -3286,45 +3307,47 @@ function memberValueText(out, p = {}) {
     : 'Does not work: counts through the working days the others lose when this member is ill, in need or dies.') + (y > 0 ? ` Surviving past superintelligence is worth ${whole(y * out.workYearUsd)}, if there is no existential catastrophe.` : '');
 }
 
-// The personal list: what surviving past superintelligence is worth to a
-// member, in QALYs: the reader's one figure, or an ordinary life at their age.
-const survivingOf = (p) => settings.survivalQalys ?? DATA.parameters[`personal.survivalQalys.${p.age}`];
-function survivingText() {
-  const usd = (p) => whole(Number((survivingOf(p) * ownPrice('qalyUsd')).toPrecision(3))), all = settings.people.map(usd);
-  const each = new Set(all).size === 1 ? `${all[0]}${all.length > 1 ? ' to each of you' : ''}` : settings.people.map((p, i) => `${all[i]} to ${personName(p, i)}`).join(', ');
-  return `Surviving past superintelligence is worth ${each}, if there is no existential catastrophe.`;
-}
 const catastropheField = () => `<div class="field catastrophe"><label for="catastropheChance">Chance of an existential catastrophe (%)</label><input type="number" id="catastropheChance" min="0" max="100" step="1" value="${settings.catastropheChance ? Number((100 * settings.catastropheChance).toPrecision(4)) : ''}" placeholder="0"></div>`;
 const ORG_MEMBERS_TEXT = 'The list values the working hours each member keeps before the window ends, at their hour value; the settings under Values let you count more. A death costs the hours left until then, and the value of surviving if you enter one, less the chance of a catastrophe; illness and days without something needed cost the work they stop.';
-function peoplePanel() {
-  const s = settings;
+// Who lives here, the same in both lists; and, for the list shown, what each
+// member is worth (`worth`).
+function peoplePanels() {
+  const s = settings, worth = [];
   const rows = s.people.map((p, i) => {
     const child = p.age === 'child';
     const flags = PERSON_FLAGS.filter(([k]) => k !== 'infant' || child)
       .map(([k, label]) => `<label class="flag"><input type="checkbox" data-p="${i}" data-f="${k}"${p[k] ? ' checked' : ''}> ${label}</label>`).join('');
     const out = result && result.people && result.people[i];
     const valueText = out ? memberValueText(out, p) : '';
-    const org = forSelf() ? ' hidden' : '';
+    const org = forSelf() ? ' hidden' : '', own = forSelf() ? '' : ' hidden';
+    worth.push(`<div class="person">
+      <div class="prow">
+        <span class="who">${esc(personName(p, i))}</span>
+        <label class="hour"${org}>$/hour <input type="number" min="0" step="1" data-p="${i}" data-f="hourValue" value="${p.hourValue ?? ''}" placeholder="${result ? Number(result.timeValueUsdPerHour.toPrecision(3)) : ''}"></label>
+        <label class="hour"${org}>Hours of work a year <input type="number" min="0" step="50" data-p="${i}" data-f="hoursPerYear" value="${p.hoursPerYear ?? ''}" placeholder="${child ? 0 : placeDefault('hoursPerYear') || 1800}"></label>
+        <label class="hour"${org}>Surviving past superintelligence, in years of work <input type="number" min="0" step="any" data-p="${i}" data-f="survivalYears" value="${p.survivalYears || ''}" placeholder="0"></label>
+        <label class="hour"${own}>A year in full health, a QALY ($) <input type="number" min="0" step="1000" data-p="${i}" data-f="qalyUsd" value="${p.qalyUsd ?? ''}" placeholder="${DATA.parameters['personal.qalyUsd']}"></label>
+        <label class="hour"${own}>Surviving past superintelligence, in QALYs <input type="number" min="0" step="any" data-p="${i}" data-f="survivalQalys" value="${p.survivalQalys ?? ''}" placeholder="${DATA.parameters[`personal.survivalQalys.${p.age}`]}"></label>
+      </div>
+      <div class="meta pv">${valueText}</div>
+    </div>`);
     return `<div class="person">
       <div class="prow">
         <input type="text" class="pname" data-p="${i}" data-f="name" value="${esc(p.name || '')}" placeholder="person ${i + 1}" aria-label="Name">
         <select data-p="${i}" data-f="age" aria-label="Age">${AGE_OPTIONS.map(([v, t]) => `<option value="${v}"${p.age === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
-        <label class="hour"${org}>$/hour <input type="number" min="0" step="1" data-p="${i}" data-f="hourValue" value="${p.hourValue ?? ''}" placeholder="${result ? Number(result.timeValueUsdPerHour.toPrecision(3)) : ''}"></label>
-        <label class="hour"${org}>Hours of work a year <input type="number" min="0" step="50" data-p="${i}" data-f="hoursPerYear" value="${p.hoursPerYear ?? ''}" placeholder="${child ? 0 : placeDefault('hoursPerYear') || 1800}"></label>
-        <label class="hour"${org}>Surviving past superintelligence, in years of work <input type="number" min="0" step="any" data-p="${i}" data-f="survivalYears" value="${p.survivalYears || ''}" placeholder="0"></label>
         ${s.people.length > 1 ? `<button type="button" class="remove" data-remove="${i}" title="Remove ${esc(personName(p, i))}">×</button>` : ''}
       </div>
       <div class="pflags">${flags}</div>
-      <div class="meta pv">${valueText}</div>
     </div>`;
   }).join('');
-  return `<div class="panel people"><h3>Who lives here</h3>
+  return { people: `<div class="panel people"><h3>Who lives here</h3>
     ${rows}
     <div class="field"><button type="button" id="add-person">Add a person</button><span></span></div>
-    ${forSelf() ? '' : catastropheField()}
-    <div class="meta">${forSelf() ? 'The list values what you would pay to keep each member from dying, from falling ill and from going without what they need before the window ends, and the money a disaster would cost you. A death costs the time left before superintelligence and what surviving it is worth, which you set under Values. A member\'s work doesn\'t count.' : ORG_MEMBERS_TEXT}</div>
     <div class="meta">The list assumes ${HOME_TEXT}.</div>
-  </div>`;
+  </div>`, worth: `<div class="panel people worth"><h3>What each member is worth</h3>
+    ${worth.join('')}
+    <div class="meta">${forSelf() ? 'The list values what you would pay to keep each member from dying, from falling ill and from going without what they need before the window ends, and the money a disaster would cost you. A death costs the time left before superintelligence and what surviving it is worth, less the chance of a catastrophe. A member\'s work doesn\'t count.' : ORG_MEMBERS_TEXT}</div>
+  </div>` };
 }
 
 function controls() {
@@ -3337,40 +3360,53 @@ function controls() {
   const mine = forSelf();
   const hide = (html, off) => (off ? html.replace('<div class="field', '<div hidden class="field') : html);
   const pay = (id, label, step) => `<div class="field"${mine ? '' : ' hidden'}><label for="${id}">${label}</label><input type="number" id="${id}" min="0" step="${step}" value="${s[id] ?? ''}" placeholder="${DATA.parameters[`personal.${id}`]}"></div>`;
-  const mode = (value, label) => `<label data-help="${esc(HELP[`mode.${value}`])}"><input type="radio" name="mode" value="${value}"${(value === 'personal') === mine ? ' checked' : ''}> ${label}</label>`;
+  // The two lists are tabs: radio buttons, so that the keyboard moves between
+  // them. What each list is stands under the tabs.
+  const mode = (value, label) => `<label${(value === 'personal') === mine ? ' class="on"' : ''}><input type="radio" name="mode" value="${value}"${(value === 'personal') === mine ? ' checked' : ''}> ${label}</label>`;
+  const members = peoplePanels();
+  // First what is the same in both lists: who lives here, the causes and their
+  // chances, and the budget. Then the tabs, and under them what differs: what
+  // each member is worth, what else counts, and what the causes would cost.
+  // The summary and the list follow, outside this box.
   $('controls').innerHTML = `
-  <div class="mode" role="radiogroup" aria-label="Which list"><span>This list is</span>${mode('impartial', 'impartial')}${mode('personal', 'personal')}</div>
+  <div class="part">The same in both lists</div>
   <div class="panels">
-    ${peoplePanel()}
-    <div class="panel values"><h3>Values</h3>
-      ${hide(chk('ordinaryLife', 'Count usefulness in ordinary life', s.ordinaryLife), mine)}
-      ${hide(numf('prepWorkShare', 'Share of preparation time taken from work (%)', Math.round(100 * (s.prepWorkShare ?? 0.5)), 5, 100), mine)}
-      ${pay('qalyUsd', 'A year of life in full health, a QALY ($)', 1000)}
-      <div class="field"${mine ? '' : ' hidden'}><label for="survivalQalys">Surviving past superintelligence, in QALYs</label><input type="number" id="survivalQalys" min="0" step="any" value="${s.survivalQalys ?? ''}" placeholder="${new Set(s.people.map((q) => q.age)).size === 1 ? DATA.parameters[`personal.survivalQalys.${s.people[0].age}`] : 'by age'}"></div>
-      ${mine ? catastropheField() : ''}
-      ${pay('ownHourUsd', 'An hour of your own time ($)', 1)}
-      ${numf('budget', 'Budget, upfront ($)', s.budget ?? '', 50)}
-      <div class="field"><span></span><button type="button" id="reset">Reset</button></div>
-      <div class="meta" id="surviving-note"${mine ? '' : ' hidden'}>${mine ? survivingText() : ''}</div>
-    </div>
+    ${members.people}
   </div>
   <div class="panel chart">
     <h3 id="haz-title">How likely each cause is before superintelligence</h3>
     <div class="chart-tools">${slider}<button type="button" id="reset-causes">Reset the columns</button></div>
     <div class="meta">Drag a column, or type over its number.</div>
     <div class="cols-wrap"><div class="cols" id="hazards"></div></div>
-    <h3 id="loss-title">What they would cost you</h3>
-    <div class="summary" id="loss-total"></div>
-    <div class="losses" id="losses"></div>
-    <h3 id="survive-title">Your chance of dying before superintelligence</h3>
-    <div class="summary" id="survive-total"></div>
-    <div class="losses" id="survive"></div>
+    ${catastropheField()}
     <div class="field" style="margin-top:8px"><button type="button" id="copy-probs">Copy the chances</button><input type="text" id="probs-text" readonly style="flex:1;display:none"></div>
   </div>
   <details class="panel" id="cause-panel"${s.showCauses ? ' open' : ''}>
     <summary>What each cause does</summary>
     <div id="causes"></div>
-  </details>`;
+  </details>
+  <div class="panel values common">
+    ${numf('budget', 'Budget, upfront ($)', s.budget ?? '', 50)}
+    <div class="field"><span></span><button type="button" id="reset">Reset all settings</button></div>
+  </div>
+  <div class="mode" role="radiogroup" aria-label="Which list">${mode('impartial', 'Impartial')}${mode('personal', 'Personal')}</div>
+  <div class="meta mode-note">${esc(HELP[`mode.${mine ? 'personal' : 'impartial'}`])}</div>
+  <div class="panels">
+    ${members.worth}
+    <div class="panel values"><h3>Values</h3>
+      ${hide(chk('ordinaryLife', 'Count usefulness in ordinary life', s.ordinaryLife), mine)}
+      ${hide(numf('prepWorkShare', 'Share of preparation time taken from work (%)', Math.round(100 * (s.prepWorkShare ?? 0.5)), 5, 100), mine)}
+      ${pay('ownHourUsd', 'An hour of your own time ($)', 1)}
+    </div>
+  </div>
+  <div class="panel chart">
+    <h3 id="loss-title">What the causes would cost you</h3>
+    <div class="summary" id="loss-total"></div>
+    <div class="losses" id="losses"></div>
+    <h3 id="survive-title">Your chance of dying before superintelligence</h3>
+    <div class="summary" id="survive-total"></div>
+    <div class="losses" id="survive"></div>
+  </div>`;
 }
 
 // What the research says each form of a cause does to a household that has
@@ -3675,7 +3711,7 @@ function readControls() {
   s.moneyLost = false;
   const mode = [...document.querySelectorAll('#controls input[name="mode"]')].find((el) => el.checked);
   if (mode) s.mode = mode.value === 'personal' ? 'personal' : DATA.defaults.mode;
-  for (const k of ['qalyUsd', 'ownHourUsd', 'survivalQalys']) s[k] = num0($(k).value);
+  s.ownHourUsd = num0($('ownHourUsd').value);
   if (!$('riskView').disabled) s.riskView = viewAt($('riskView').value);
   s.parameters = s.parameters || {};
   s.prepWorkShare = $('prepWorkShare').value === '' ? 0.5 : Math.min(1, Math.max(0, Number($('prepWorkShare').value) / 100));
@@ -3828,7 +3864,7 @@ function peopleText() {
   return settings.people.map((p, i) => {
     const r = result.people && result.people[i];
     const flags = PERSON_FLAGS.filter(([k]) => p[k]).map(([, l]) => l.replace(/^…/, 'drug '));
-    if (forSelf()) return `${personName(p, i)} (${AGE_OPTIONS.find(([v]) => v === p.age)[1]}${flags.length ? `; ${flags.join(', ')}` : ''})`;
+    if (forSelf()) return `${personName(p, i)} (${AGE_OPTIONS.find(([v]) => v === p.age)[1]}; a QALY worth ${whole(qalyOf(p))}; surviving worth ${Number(survivingOf(p)).toLocaleString('en-US')} QALYs${flags.length ? `; ${flags.join(', ')}` : ''})`;
     return `${personName(p, i)} (${AGE_OPTIONS.find(([v]) => v === p.age)[1]}, ${r && r.worker ? `${whole(r.hourValueUsd)} an hour, ${Math.round(r.hoursPerYear).toLocaleString('en-US')} hours a year` : 'does not work'}${p.survivalYears > 0 ? `; surviving worth ${Number(p.survivalYears).toLocaleString('en-US')} years of work` : ''}${flags.length ? `; ${flags.join(', ')}` : ''})`;
   }).join('; ');
 }
@@ -3942,7 +3978,7 @@ function listText() {
     ...(WINDOW ? [windowText(), ''] : []),
     `- Household: ${peopleText()}`,
     `- Home: ${HOME_TEXT}`,
-    forSelf() ? `- Personal list: illness, hardship and the time a death takes before superintelligence, at ${whole(ownPrice('qalyUsd'))} for a year of life in full health (a QALY); surviving past superintelligence at ${typeof s.survivalQalys === 'number' ? `${s.survivalQalys.toLocaleString('en-US')} QALYs for each member` : 'the QALYs of an ordinary life at each member\'s age'}, less a ${Number((100 * (s.catastropheChance || 0)).toPrecision(3))}% chance of an existential catastrophe; the money a disaster would cost you; and all preparation time at ${whole(ownPrice('ownHourUsd'))} an hour` : `- Impartial list: productive hours kept before the window ends, at each member's hour value; ${Math.round(100 * (r.prepWorkShare ?? 0.5))}% of preparation time is taken from work${s.ordinaryLife ? '; work gained in ordinary life counts too' : ''}${s.moneyLost ? '; money saved in disasters counts too' : ''}${countsSurvival() ? `; surviving past superintelligence counts too, at the value given for each member, less a ${Number((100 * (s.catastropheChance || 0)).toPrecision(3))}% chance of an existential catastrophe` : ''}`,
+    forSelf() ? `- Personal list: illness, hardship and the time a death takes before superintelligence, at each member's price for a year of life in full health (a QALY); surviving past superintelligence at the QALYs given for each member, less a ${Number((100 * (s.catastropheChance || 0)).toPrecision(3))}% chance of an existential catastrophe; the money a disaster would cost you; and all preparation time at ${whole(ownPrice('ownHourUsd'))} an hour` : `- Impartial list: productive hours kept before the window ends, at each member's hour value; ${Math.round(100 * (r.prepWorkShare ?? 0.5))}% of preparation time is taken from work${s.ordinaryLife ? '; work gained in ordinary life counts too' : ''}${s.moneyLost ? '; money saved in disasters counts too' : ''}${countsSurvival() ? `; surviving past superintelligence counts too, at the value given for each member, less a ${Number((100 * (s.catastropheChance || 0)).toPrecision(3))}% chance of an existential catastrophe` : ''}`,
     '',
     `## Worth buying or doing (${above} entries, ${whole(stop ? r.entries[stop - 1].cumulativeUpfrontUsd : 0)} upfront${stop < cutoff ? `, within a budget of ${whole(s.budget)}` : ''})`,
     '',
@@ -4044,11 +4080,12 @@ function render() {
 
 // What each member's death and lost work are worth, beside their row.
 function memberValues() {
-  document.querySelectorAll('#controls .person').forEach((row, i) => {
+  document.querySelectorAll('#controls .worth .person').forEach((row, i) => {
     const out = result.people && result.people[i];
     if (!out) return;
+    row.querySelector('.who').textContent = personName(settings.people[i], i);
     row.querySelector('.pv').textContent = memberValueText(out, settings.people[i]);
-    if (forSelf() && $('surviving-note')) $('surviving-note').textContent = survivingText();
+
     const hour = row.querySelector('[data-f="hourValue"]');
     if (hour) hour.placeholder = Number(result.timeValueUsdPerHour.toPrecision(3));
   });
