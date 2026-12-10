@@ -47,8 +47,13 @@ tr.rule td { border-bottom: none; padding: 10px 6px 4px; font-size: 12px; font-w
              border-top: 2px solid #999; }
 tr.detail > td { background: rgba(0,0,0,0.02); font-size: 12px; color: #555; padding: 10px 4px 14px; }
 tr.detail p { margin-bottom: 6px; }
-/* What it is, where the benefit comes from, what it costs. */
-.parts { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 14px 36px; }
+/* What it is, across the top; under it the risks the benefit comes from, what
+   it protects against and what it costs, side by side. The details take the
+   width the columns give them and have no say in it (contain): the browser
+   otherwise shares their long text out among the columns, which moved them
+   whenever an entry was opened. */
+.parts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 36px; contain: inline-size; }
+.parts .what { grid-column: 1 / -1; }
 .parts h4 { margin-bottom: 5px; font-size: 12px; font-weight: 600; color: #333; }
 .parts table { margin-bottom: 6px; font-size: 12px; }
 .parts td { padding: 2px 0; border: none; background: none; }
@@ -2581,6 +2586,64 @@ function losses(data, settings) {
   return { p: Object.fromEntries(W.hazards.map((hz) => [hz.id, hz.p])), hours, usd, deaths, dying };
 }
 
+// What an entry protects against: the work it keeps and the deaths it averts,
+// by consequence, in dollars, the largest first. A consequence is what it is in
+// `losses`: the loss of something (`gap` of a need) or a kind of illness or
+// injury (`illness` in the data). An effect that acts on several of them with
+// one share is one part, named after them all ('distraction+practical').
+// `before` gives the levels in place when the entry is taken ({ item key:
+// level }, see `levelsBefore`); `add` is the entry's own.
+// The entry's items stand in the world in parts, in place of themselves: one
+// part for each consequence, with the reductions that act on it, and one with
+// the effects that are not reductions (a stock, or what makes another item
+// work). A consequence's part of the entry is what its reductions add, the
+// other reductions staying as they were; `rest` is what the effects that are
+// not reductions add by themselves. The parts add up to the entry's value only
+// about: needs unmet on the same days share the loss, and the quick
+// calculation's correction is not in them. What is counted apart from the
+// events (ordinary life, money) is not here.
+function protects(data, settings, before, add, { quick = false } = {}) {
+  const m = resolveModel(data, null, settings.rankOn === 'mean');
+  const kindOf = {};
+  for (const [kind, channels] of Object.entries(m.illness || { otherIllness: Object.keys(m.channels || {}) })) for (const c of channels) kindOf[c] = kind;
+  const named = (t) => (t in m.needs ? m.needs[t].gap || t : kindOf[t] || t);
+  const consequence = (fx) => [...new Set((fx.targets || [fx.target]).map(named))].join('+');
+  const baseOf = (key) => key.split('@')[0], whoOf = (key) => key.slice(baseOf(key).length);
+  const own = new Set(add.map(([key]) => baseOf(key))), split = m.items.filter((it) => own.has(it.id));
+  const groups = [...new Set(split.flatMap((it) => (it.effects || []).filter((fx) => fx.type === 'reduce').map(consequence)))];
+  // '' is the part with the effects that are not reductions.
+  const parts = split.flatMap((it) => ['', ...groups].map((g) => ({ ...it, id: `${it.id}~${g}`, effects: (it.effects || []).filter((fx) => (fx.type === 'reduce' ? consequence(fx) === g : g === '')) })));
+  const W = buildWorld({ ...m, items: [...m.items.filter((it) => !own.has(it.id)), ...parts] }, { ...settings, owned: {}, ordinaryLife: false, moneyLost: false }, quick);
+  W.refresh(W.newLevel());
+  if (quick) W.prune();
+  // What is in place: every part of an item has the level the item had.
+  const partsOf = (key, which) => which.map((g) => W.itemIndex[`${baseOf(key)}~${g}${whoOf(key)}`]);
+  const level = W.newLevel();
+  for (const [key, lv] of Object.entries(before)) {
+    const at = own.has(baseOf(key)) ? partsOf(key, ['', ...groups]) : [W.itemIndex[key]];
+    if (at.includes(undefined)) throw new Error(`protects: ${key} is not an item of this household`);
+    for (const i of at) level[i] = lv;
+  }
+  W.refresh(level);
+  const worth = (which) => { const d = W.delta(level, add.flatMap(([key, lv]) => partsOf(key, which).map((i) => [i, lv]))); return d.usd + d.mmv; };
+  const rest = worth(['']);
+  const out = groups.map((g) => ({ id: g, value: worth(['', g]) - rest }));
+  if (Math.abs(rest) > 1e-9) out.push({ id: 'rest', value: rest });
+  return out.sort((a, b) => b.value - a.value);
+}
+
+// The levels in place when an entry of a result was taken ({ item key: level }):
+// those of the things the household has that were put in place before it and,
+// for an entry to get, of the entries taken before it.
+function levelsBefore(result, entry) {
+  const level = {};
+  for (const e of result.have.includes(entry) ? result.have : [...result.have, ...result.entries]) {
+    if (e === entry) return level;
+    for (const [key, lv] of e.add) level[key] = lv;
+  }
+  throw new Error('levelsBefore: not an entry of this result');
+}
+
 // The list. It is ranked on the middle value of every input, or, with
 // settings.rankOn = 'mean', on the average of every input, which is closer to
 // what "expected value" means and gives more weight to rare catastrophes.
@@ -2956,6 +3019,8 @@ function dropLink() {
 }
 
 let result = null;
+// The settings it was made with: the reader's may have changed since.
+let resultSettings = null;
 let settingsTouched = false;
 let open = {};
 let showAll = false;
@@ -3602,8 +3667,38 @@ function peopleText() {
   }).join('; ');
 }
 
-// Three parts side by side: what it is, where the benefit comes from, and what
-// it costs.
+// What an entry of the list shown protects against (the engine's `protects`).
+// Worked out when its details are first opened, because it takes the engine a
+// moment for each entry, and kept with the entry: an entry belongs to one
+// ranking, and so to one set of settings.
+const protectsKept = new WeakMap();
+function protectsOf(e) {
+  if (!protectsKept.has(e)) protectsKept.set(e, protects(DATA, resultSettings, levelsBefore(result, e), e.add, { quick: true }));
+  return protectsKept.get(e);
+}
+// The consequences as the panel of losses names them, and the parts of a
+// benefit that are not a consequence of a disaster. `rest`: in the data of
+// this page the only effects that are not reductions are those that let
+// another item work (test/window.test.mjs holds the data to that).
+const AGAINST_LABEL = {
+  ...LOSS_LABEL, 'distraction+coworkers+others+practical': 'Worry, colleagues unable to work, caring for others, practical problems', rest: 'Making other things work',
+  money: 'Money lost', ordinaryLife: 'Work gained in ordinary life',
+};
+// A part for several consequences at once: the estimates give one figure for them together.
+const againstName = (id) => AGAINST_LABEL[id] || id.split('+').map((k) => LOSS_LABEL[k] || k).join('; ');
+const againstHelp = (id) => (id.includes('+') ? 'The estimates give one figure for these together.' : '');
+// The parts of a whole as a list, the largest first: those of at least 1%, six
+// at most, and the rest together. `row` draws one, and the rest when given no id.
+function partsTable(value, row) {
+  const total = Object.values(value).reduce((a, v) => a + v, 0);
+  if (!(total > 0)) return '<p>Nothing at these settings.</p>';
+  const shown = Object.entries(value).sort((a, b) => b[1] - a[1]).filter(([, v]) => v >= 0.01 * total).slice(0, 6);
+  const rest = total - shown.reduce((a, [, v]) => a + v, 0);
+  return `<table>${shown.map(([id, v]) => row(id, shareText(v / total))).join('')}${rest >= 0.005 * total ? row(null, shareText(rest / total)) : ''}</table>`;
+}
+
+// What it is, across the top; under it, side by side: the risks the benefit
+// comes from, what it protects against, and what it costs.
 function detail(e, all = [e]) {
   const one = e.items.length === 1;
   const what = e.items.map((x) => `<p>${one ? '' : `<b>${esc(ITEM[x.id].name)}.</b> `}${esc(ITEM[x.id].spec || '')}</p>${ITEM[x.id].note ? `<p>${esc(ITEM[x.id].note)}</p>` : ''}`);
@@ -3611,14 +3706,20 @@ function detail(e, all = [e]) {
   if (src.length) what.push('<p>Sources: ' + src.slice(0, 6).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0])}</a>`).join(', ') + '.</p>');
   const value = {};
   for (const x of all) for (const h of x.byHazard) if (h.value > 0) value[h.id] = (value[h.id] || 0) + h.value;
-  const total = Object.values(value).reduce((a, v) => a + v, 0);
-  const shown = Object.entries(value).sort((a, b) => b[1] - a[1]).filter(([, v]) => v >= 0.01 * total).slice(0, 6);
-  const rest = total - shown.reduce((a, [, v]) => a + v, 0);
-  const line = (cls, name, v) => `<tr><td><i class="${cls}"></i>${esc(name)}</td><td>${shareText(v / total)}</td></tr>`;
-  const from = total > 0 ? `<table>${shown.map(([id, v]) => line(id === 'ordinaryLife' ? 'r-ordinary' : barClass(id), barName(id), v)).join('')}${rest >= 0.005 * total ? line('r-rest', 'All others', rest) : ''}</table>` : '<p>Nothing at these settings.</p>';
+  const from = partsTable(value, (id, share) => `<tr><td><i class="${id === null ? 'r-rest' : id === 'ordinaryLife' ? 'r-ordinary' : barClass(id)}"></i>${esc(id === null ? 'All others' : barName(id))}</td><td>${share}</td></tr>`);
+  // The work it keeps and the deaths it averts, by consequence, as shares of
+  // the entry's own figure for them; beside them the money it saves and the
+  // work it gains in ordinary life, if the reader counts them.
+  const against = {};
+  for (const x of all) {
+    const parts = protectsOf(x), sum = parts.reduce((a, p) => a + p.value, 0), own = x.valueUsd - (x.moneyUsd || 0) - (x.ordinaryUsd || 0);
+    if (sum > 0 && own > 0) for (const p of parts) if (p.value > 0) against[p.id] = (against[p.id] || 0) + p.value * own / sum;
+    for (const [id, v] of [['money', x.moneyUsd], ['ordinaryLife', x.ordinaryUsd]]) if (v > 0) against[id] = (against[id] || 0) + v;
+  }
+  const guards = partsTable(against, (id, share) => `<tr${id !== null && againstHelp(id) ? ` data-help="${esc(againstHelp(id))}"` : ''}><td>${esc(id === null ? 'All others' : againstName(id))}</td><td>${share}</td></tr>`);
   const be = e.breakEven;
   const pays = be && DATA.hazards[be.hazard] && e.byHazard.find((h) => h.id === be.hazard).value > 0.5 * e.valueUsd ? breakEvenText(be) : '';
-  return `<div class="parts"><section><h4>What it is</h4>${what.join('')}</section><section><h4>Where the benefit comes from</h4>${from}${pays ? `<p>${pays}</p>` : ''}</section><section>${costText(all)}</section></div>`;
+  return `<div class="parts"><section class="what"><h4>What it is</h4>${what.join('')}</section><section><h4>Where the benefit comes from</h4>${from}${pays ? `<p>${pays}</p>` : ''}</section><section><h4>What it protects against</h4>${guards}</section><section>${costText(all)}</section></div>`;
 }
 
 // What the total cost is made of, and the money the entry sets
@@ -3827,8 +3928,9 @@ function inSlices(steps, live, seen, end) {
   };
   soon(slice);
 }
-function show(r) {
+function show(r, made) {
   result = r;
+  resultSettings = made;
   $('output').style.opacity = '';
   heads();
   render();
@@ -3856,7 +3958,7 @@ function compute() {
   const mine = ++job;
   const live = () => mine === job;
   if (READY && sameSettings(settings, DATA.defaults)) {
-    show(READY.result);
+    show(READY.result, JSON.parse(JSON.stringify(settings)));
     save();
     finished++;
     // Rank once unseen, so that the engine is fast by the first change.
@@ -3867,8 +3969,8 @@ function compute() {
   if (!result) $('summary').textContent = 'Working…';
   else $('output').style.opacity = '0.5';
   const mySettings = JSON.parse(JSON.stringify(settings));
-  inSlices(rankSteps(DATA, mySettings, { quick: true }), live, (r) => show(r), (r) => {
-    show(r);
+  inSlices(rankSteps(DATA, mySettings, { quick: true }), live, (r) => show(r, mySettings), (r) => {
+    show(r, mySettings);
     save();
     finished++;
   });
