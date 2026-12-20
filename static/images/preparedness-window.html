@@ -3316,7 +3316,7 @@ const HELP = {
   'p.hoursPerYear': 'How many hours this member works in a year. With the hour value it sets what a lost day, or a death, costs. Enter 0 for a member who does not work: they then count only through the working days the others lose when they are ill, in need or die. If you leave the box empty, the list uses 1,800 hours, or 0 for a member under 15.',
   'add-person': 'Add another member. Shared items (water, food, a stove) are bought once for the household; personal items (respirators, vaccinations, a go-bag) become one entry per member.',
   'mode.impartial': 'Would preparing do more good than donating the same money or spending it on another programme? Individuals and organisations can compare the full cost of preparing with the value of the work and giving it protects.',
-  'mode.combined': 'What is worth buying for your household and the good you can do for others? This list gives a dollar you keep the same weight as a dollar donated effectively. It counts financial savings and expenses once.',
+  'mode.combined': 'Combined uses your work settings from Impartial and your health and leisure values from Personal. Edit them in those tabs. A dollar kept and a dollar donated count equally, so all financial savings count once, regardless of the share that would reduce giving.',
   'mode.personal': 'The personal list is for you and the people you live with. The question is what each item is worth to you. Deaths, illness and hardship are counted in years of life in full health, at what you would pay for one, and the money a disaster would cost you counts as money. Work is not counted.',
   'p.qalyUsd': 'What you would pay for one more year of this person\'s life in full health, or for two more years at half that quality: a quality-adjusted life year, or QALY. Everything of theirs but money is counted in it. A death costs the time left before superintelligence, at the quality of life usual at their age, and what surviving it is worth to them, which you set in the next box. Illness, injury and days without power, water and the like cost a part of the year they fall in. The starting figure is the one the US government uses to weigh health rules: $726,000 in 2025 dollars (Department of Health and Human Services, 2026).',
   ownHourUsd: 'What an hour of your own time is worth to you. All the time an item takes to buy, set up and keep up is charged at it. The starting figure is the US government\'s value of an hour of unpaid time (2026).',
@@ -3357,8 +3357,6 @@ const OWN_COLUMN_HELP = {
   for: 'What share of its benefit comes from each risk. Point at a segment to see which risk it is and its share; click a bar for all of them.',
 };
 const COMBINED_HELP = {
-  ownHourUsd: 'What an hour of leisure is worth to you. This applies to the part of preparation time that comes out of leisure.',
-  prepWorkShare: 'For someone who works, what percentage of preparation time would otherwise go to productive work? The rest comes from leisure. For a nonworker all their time comes from leisure.',
   'loss-title': 'The value of work and well-being lost, including the consequences of death. Financial losses are counted separately in the list.',
   benefit: 'The value of work, health and life preserved, plus financial losses prevented. Open an entry to see the amounts.',
   cost: 'Extra spending plus time taken from work and leisure, each at its own hourly value.',
@@ -3399,8 +3397,8 @@ function peoplePanels(budget, fields) {
       .map(([k, label]) => `<label class="flag"><input type="checkbox" data-p="${i}" data-f="${k}"${p[k] ? ' checked' : ''}> ${label}</label>`).join('');
     const out = result && result.people && result.people[i];
     const valueText = out ? memberValueText(out, p) : '';
-    const org = forSelf() ? ' hidden' : '', own = forSelf() || combinedMode() ? '' : ' hidden';
-    worth.push(`<div class="person">
+    const org = forSelf() ? ' hidden' : '', own = forSelf() ? '' : ' hidden';
+    if (!combinedMode()) worth.push(`<div class="person">
       <div class="prow">
         <span class="who">${esc(personName(p, i))}</span>
         <label class="hour"${org}>$/hour <input type="number" min="0" step="1" data-p="${i}" data-f="hourValue" value="${p.hourValue ?? ''}" placeholder="${result ? Number(result.timeValueUsdPerHour.toPrecision(3)) : ''}"></label>
@@ -3428,7 +3426,7 @@ function peoplePanels(budget, fields) {
   </div>`, worth: `<div class="panel people worth"><h3>Values</h3>
     ${worth.join('')}
     <div class="values">${fields}</div>
-    <div class="meta">${forSelf() ? 'The list values what you would pay to keep each member from dying, from falling ill and from going without what they need before the window ends, and the money a disaster would cost you. A death costs the time left before superintelligence and what surviving it is worth, less the chance of an existential catastrophe. A member\'s work doesn\'t count.' : combinedMode() ? 'Value work by the donation that would do as much good. Value health by what you would pay for a year in full health. For survival, enter only the impact on others in years of work and your own benefit in QALYs.' : IMPARTIAL_MEMBERS_TEXT}</div>
+    <div class="meta">${forSelf() ? 'The list values what you would pay to keep each member from dying, from falling ill and from going without what they need before the window ends, and the money a disaster would cost you. A death costs the time left before superintelligence and what surviving it is worth, less the chance of an existential catastrophe. A member\'s work doesn\'t count.' : IMPARTIAL_MEMBERS_TEXT}</div>
   </div>` };
 }
 
@@ -3441,13 +3439,13 @@ function controls() {
   const slider = `<div class="field risk${movable ? '' : ' off'}"><label for="riskView">Risks tied to AI</label><span class="range">Optimistic <input type="range" id="riskView" min="-1" max="1" step="0.01" value="${s.riskView || 0}"${movable ? '' : ' disabled title="Only for the United States so far"'}> Pessimistic</span></div>`;
   const mine = forSelf();
   const hide = (html, off) => (off ? html.replace('<div class="field', '<div hidden class="field') : html);
-  const pay = (id, label, step) => `<div class="field"${mine || combinedMode() ? '' : ' hidden'}><label for="${id}">${label}</label><input type="number" id="${id}" min="0" step="${step}" value="${s[id] ?? ''}" placeholder="${DATA.parameters[`personal.${id}`]}"></div>`;
+  const pay = (id, label, step) => `<div class="field"${mine ? '' : ' hidden'}><label for="${id}">${label}</label><input type="number" id="${id}" min="0" step="${step}" value="${s[id] ?? ''}" placeholder="${DATA.parameters[`personal.${id}`]}"></div>`;
   // The lists are tabs: radio buttons, so that the keyboard moves between
   // them. What each list is stands under the tabs.
   const mode = (value, label) => `<label${value === s.mode ? ' class="on"' : ''}><input type="radio" name="mode" value="${value}"${value === s.mode ? ' checked' : ''}> ${label}</label>`;
   const members = peoplePanels(`<div class="field budget"><label for="budget">Budget, upfront ($)</label><input type="number" id="budget" min="0" step="50" value="${s.budget ?? ''}"></div>`,
     hide(chk('ordinaryLife', 'Count usefulness in ordinary life', s.ordinaryLife), mine) + hide(numf('prepWorkShare', 'Share of preparation time taken from work (%)', Math.round(100 * (s.prepWorkShare ?? 0.5)), 5, 100), mine) +
-    hide(numf('givingLossShare', 'Share of financial losses that would reduce giving (%)', Number((100 * s.givingLossShare).toFixed(8)), 'any', 100), mine || combinedMode()) + pay('ownHourUsd', combinedMode() ? 'An hour of leisure ($)' : 'An hour of your own time ($)', 1));
+    hide(numf('givingLossShare', 'Share of financial losses that would reduce giving (%)', Number((100 * s.givingLossShare).toFixed(8)), 'any', 100), mine) + pay('ownHourUsd', 'An hour of your own time ($)', 1));
   // First what is the shared by all lists: the household, and the causes and
   // their chances. Then the tabs, and under them what differs: the list's
   // values and what the causes would cost. The summary and the list follow,
@@ -3469,9 +3467,7 @@ function controls() {
   </details>
   <div class="mode" role="radiogroup" aria-label="Which list">${mode('impartial', 'Impartial')}${mode('personal', 'Personal')}${mode('combined', 'Combined')}</div>
   <div class="meta mode-note">${esc(HELP[`mode.${s.mode}`])} <span class="keys">Alt+Shift+1 / 2 / 3</span></div>
-  <div class="panels">
-    ${members.worth}
-  </div>
+  ${combinedMode() ? '' : `<div class="panels">${members.worth}</div>`}
   <div class="panel chart">
     <h3 id="loss-title">What the causes would cost you</h3>
     <div class="summary" id="loss-total"></div>
@@ -3782,14 +3778,17 @@ function readControls() {
   for (const p of s.people) {
     if (p.age !== 'child') p.infant = false;
   }
-  s.ordinaryLife = $('ordinaryLife').checked;
-  s.givingLossShare = Math.min(1, Math.max(0, Number($('givingLossShare').value) / 100));
+  // Read the outgoing tab before switching. Combined has no values of its own.
+  if (!combinedMode()) {
+    s.ordinaryLife = $('ordinaryLife').checked;
+    s.givingLossShare = Math.min(1, Math.max(0, Number($('givingLossShare').value) / 100));
+    s.ownHourUsd = num0($('ownHourUsd').value);
+    s.prepWorkShare = $('prepWorkShare').value === '' ? 0.5 : Math.min(1, Math.max(0, Number($('prepWorkShare').value) / 100));
+  }
   const mode = [...document.querySelectorAll('#controls input[name="mode"]')].find((el) => el.checked);
   if (mode) s.mode = mode.value;
-  s.ownHourUsd = num0($('ownHourUsd').value);
   if (!$('riskView').disabled) s.riskView = viewAt($('riskView').value);
   s.parameters = s.parameters || {};
-  s.prepWorkShare = $('prepWorkShare').value === '' ? 0.5 : Math.min(1, Math.max(0, Number($('prepWorkShare').value) / 100));
   s.catastropheChance = Math.min(1, Math.max(0, (Number($('catastropheChance').value) || 0) / 100));
   s.budget = num0($('budget').value);
   s.showCauses = $('cause-panel').open;
