@@ -3365,6 +3365,35 @@ function tourSteps(r) {
 function makeWalkthrough() {
   const card = $('tour'), start = $('tour-start'), back = $('tour-back'), next = $('tour-next');
   let step = -1, targets = [], currentMode, expanded, detailRow;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let frame;
+  function reveal(destination, subject) {
+    cancelAnimationFrame(frame);
+    // The full-height embed scrolls with its host page. Let the browser
+    // resolve the destination, including scroll margins and page limits.
+    const view = window.frameElement ? window.parent : window;
+    if (destination === card) {
+      // Leave room above the guide for context while keeping the highlighted
+      // field (or the start of a long table) visible on smaller screens.
+      const top = card.getBoundingClientRect().top;
+      const target = subject.getBoundingClientRect();
+      const room = view.innerHeight - (target.top - top + Math.min(target.height, 100)) - 24;
+      const tabs = subject.closest('.worth') && document.querySelector('#controls .mode');
+      const context = tabs ? top - tabs.getBoundingClientRect().top + 16 : view.innerHeight * 0.15;
+      card.style.scrollMarginTop = Math.max(16, Math.min(context, room)) + 'px';
+    }
+    const from = view.scrollY;
+    destination.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const to = view.scrollY;
+    if (reducedMotion.matches || Math.abs(to - from) < 2) return;
+    const startTime = performance.now();
+    function slide(now) {
+      const t = Math.min(1, (now - startTime) / 240);
+      view.scrollTo({ top: to + (from - to) * (1 - t) ** 3, behavior: 'instant' });
+      if (t < 1) frame = requestAnimationFrame(slide);
+    }
+    slide(startTime);
+  }
   function clearHighlights() {
     for (const node of targets) node.classList.remove('tour-target');
     targets = [];
@@ -3391,7 +3420,7 @@ function makeWalkthrough() {
     const destination = finished ? $('summary') : start;
     destination.tabIndex = finished ? -1 : 0;
     destination.focus({ preventScroll: true });
-    destination.scrollIntoView({ block: 'start' });
+    reveal(destination);
   }
   function place(move = false) {
     if (step < 0 || !result) return;
@@ -3402,6 +3431,10 @@ function makeWalkthrough() {
     currentMode = settings.mode;
     if (step >= steps.length) { close(true); return; }
     const [selector, title, text] = steps[step];
+    // Moving the card between sections interrupts CSS transitions. Capture
+    // the visible fill before reparenting, even during rapid navigation.
+    const progress = card.querySelector('#tour-progress');
+    const from = move && !card.hidden && !reducedMotion.matches && getComputedStyle(progress).width;
     clearHighlights();
     if (selector !== '#cause-panel') restoreCauses();
     const subjects = [...document.querySelectorAll(selector)];
@@ -3444,8 +3477,10 @@ function makeWalkthrough() {
     if (card.nextElementSibling !== anchor) anchor.before(card);
     card.hidden = false;
     start.setAttribute('aria-expanded', 'true');
-    $('tour-count').textContent = `Step ${step + 1} of ${steps.length}`;
-    $('tour-progress').style.width = (100 * (step + 1) / steps.length) + '%';
+    const perspective = step >= choice ? ' · ' + document.querySelector('#controls .mode .on').textContent.trim() : '';
+    $('tour-count').textContent = `Step ${step + 1} of ${steps.length}${perspective}`;
+    progress.style.width = (100 * (step + 1) / steps.length) + '%';
+    if (from) progress.animate([{ width: from }, { width: progress.style.width }], { duration: 200, easing: 'ease-out' });
     $('tour-heading').textContent = title;
     $('tour-text').innerHTML = text;
     back.disabled = step === 0;
@@ -3453,7 +3488,7 @@ function makeWalkthrough() {
     fit();
     if (move) {
       $('tour-heading').focus({ preventScroll: true });
-      card.scrollIntoView({ block: 'start' });
+      reveal(card, targets[0]);
     }
   }
   function go(n) {
