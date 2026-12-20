@@ -253,7 +253,6 @@ body.dark .part { box-shadow: inset -1px 0 0 #1c1c1c; }
 .mode label:hover { color: inherit; }
 .mode input { position: absolute; opacity: 0; pointer-events: none; }
 .mode label:has(input:focus-visible) { outline: 2px solid #2a6fdb; outline-offset: -2px; }
-.mode-note .keys { white-space: nowrap; font-size: 0.9em; }
 .mode-note { margin: 0 0 12px; }
 .prow .who { font-weight: 600; font-size: 14px; min-width: 120px; }
 .panel.chart .field.catastrophe { margin-top: 10px; }
@@ -3323,7 +3322,7 @@ const HELP = {
   prepWorkShare: 'Of the hours you would spend buying, setting up and maintaining things, the share you would otherwise have spent working. Only that share is counted as a cost; the rest comes out of your free time, which this list does not value. The default is 50%.',
   ordinaryLife: 'Some items are also useful when nothing goes wrong: an air purifier, good sleep away from home, fewer days of ordinary flu. If you tick this, the working time an item gains you in ordinary life before the window ends is added to its benefit, the small chance of preventing a house fire or an accident included; nothing it does after that counts. If not, only what it does in a disaster or against crime with AI counts.',
   catastropheChance: 'Your chance that superintelligence ends in an existential catastrophe. Surviving until then is worth nothing in those cases, so each person\'s value of surviving is reduced by this share. Left empty, it counts in full.',
-  givingLossShare: 'If losing $1,000 would reduce your household’s eventual donations or other altruistic spending by $100, enter 10%. Enter 0% if giving would stay the same. The full cost of preparing always counts. Shortcut: Alt+Shift+G.',
+  givingLossShare: 'If losing $1,000 would reduce your household’s eventual donations or other altruistic spending by $100, enter 10%. Enter 0% if giving would stay the same. The full cost of preparing always counts.',
   'cause-panel': 'For each cause tied to AI: its chance, and what it does to a household that has not prepared.',
   riskView: 'Moves the chance of every cause tied to AI together, from the best estimate in the middle towards the low end (optimistic) or the high end (pessimistic) of its own range. A chance you typed yourself stays as you typed it.',
   budget: 'How much you are willing to spend upfront. A line in the list marks where the running total crosses it.',
@@ -3385,7 +3384,7 @@ function memberValueText(out, p = {}) {
 }
 
 const catastropheField = () => `<div class="field catastrophe"><label for="catastropheChance">Chance that superintelligence ends in an existential catastrophe (%)</label><input type="number" id="catastropheChance" min="0" max="100" step="1" value="${settings.catastropheChance ? Number((100 * settings.catastropheChance).toPrecision(4)) : ''}" placeholder="0"></div>`;
-const IMPARTIAL_MEMBERS_TEXT = 'Value each hour by the donation that would do as much good. If losing $1,000 would cut future giving by $100, enter 10% below (Alt+Shift+G). A death costs the hours left until then, and the value of surviving if you enter one, less the chance of an existential catastrophe; illness and days without something needed cost the work they stop.';
+const IMPARTIAL_MEMBERS_TEXT = 'Value each hour by the donation that would do as much good. If losing $1,000 would cut future giving by $100, enter 10% below. A death costs the hours left until then, and the value of surviving if you enter one, less the chance of an existential catastrophe; illness and days without something needed cost the work they stop.';
 // The household, the shared by all lists (`people`, with `budget`, the field
 // for it); and, for the list shown, its values: what each member is worth and
 // the list's own settings (`worth`, with `fields`).
@@ -3466,7 +3465,7 @@ function controls() {
     <div id="causes"></div>
   </details>
   <div class="mode" role="radiogroup" aria-label="Which list">${mode('impartial', 'Impartial')}${mode('personal', 'Personal')}${mode('combined', 'Combined')}</div>
-  <div class="meta mode-note">${esc(HELP[`mode.${s.mode}`])} <span class="keys">Alt+Shift+1 / 2 / 3</span></div>
+  <div class="meta mode-note">${esc(HELP[`mode.${s.mode}`])}</div>
   ${combinedMode() ? '' : `<div class="panels">${members.worth}</div>`}
   <div class="panel chart">
     <h3 id="loss-title">What the causes would cost you</h3>
@@ -4456,7 +4455,7 @@ $('export').addEventListener('click', (ev) => {
 // The help for whatever the pointer or focus is on: the element's own text,
 // or that of the control inside the row or label it belongs to. A panel or
 // details box shows its help only from its heading.
-const ownHelp = (el) => (combinedMode() && COMBINED_HELP[el.id]) || (el.name === 'mode' && 'Alt+Shift+1 for Impartial, Alt+Shift+2 for Personal, Alt+Shift+3 for Combined') || (el.dataset && el.dataset.help) || (forSelf() && OWN_HELP[el.id]) || HELP[el.id] || (el.dataset && el.dataset.f && HELP['p.' + el.dataset.f]) || '';
+const ownHelp = (el) => (combinedMode() && COMBINED_HELP[el.id]) || (el.dataset && el.dataset.help) || (forSelf() && OWN_HELP[el.id]) || HELP[el.id] || (el.dataset && el.dataset.f && HELP['p.' + el.dataset.f]) || '';
 function helpAt(target) {
   for (let el = target; el && el !== document.body; el = el.parentElement) {
     if (el.tagName === 'DETAILS' || el.classList.contains('panel')) return null;
@@ -4502,7 +4501,16 @@ function showTip(el, text, delay) {
   }, delay);
 }
 document.addEventListener('mouseover', (ev) => {
+  const tab = ev.target.closest('.mode label');
+  if (tab) {
+    const number = Array.from(tab.parentElement.children).indexOf(tab) + 1;
+    showTip(tab, `Alt+Shift+${number}`, 300);
+    return;
+  }
   const found = helpAt(ev.target);
+  if (found && ev.target.closest('.field')?.querySelector('#givingLossShare')) {
+    found[1] += ' Shortcut: Alt+Shift+G.';
+  }
   // Beside the parts of a consequence's bar there is nothing to tell.
   if (found && !found[0].matches('.track')) showTip(found[0], found[1], found[0].matches('.seg, .part') ? 0 : 300);
   else hideTip();
