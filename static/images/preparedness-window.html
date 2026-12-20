@@ -322,7 +322,17 @@ body.dark .mode label { color: #999; }
 body.dark .mode label.on, body.dark .mode label:hover { color: inherit; }
 
 /* An inline explanation stays with its section in the embedded note. */
-#tour-start { display: inline-flex; align-items: center; gap: 12px; padding: 7px 12px; }
+#tour-start {
+  display: inline-flex; align-items: center; gap: 14px; padding: 11px 18px;
+  vertical-align: middle; border: 0; border-radius: 8px; background: #245ac1;
+  color: white; font-weight: 650; font-size: 15px; cursor: pointer;
+  box-shadow: 0 2px 4px #163c831f;
+}
+#tour-start:hover { background: #184ba9; }
+#tour-start:focus-visible { outline: 3px solid #82acff; outline-offset: 3px; }
+#tour-start:active { background: #143e8b; }
+#tour-start svg { transition: transform 150ms ease; }
+@media (prefers-reduced-motion: no-preference) { #tour-start:hover svg { transform: translateX(3px); } }
 #tour, #summary, #tour-start { scroll-margin-top: 20px; }
 #tour { --accent: #245ac1; grid-column: 1 / -1; margin: 16px 2px 14px; padding: 14px 18px 16px; background: #f2f7ff; border: 1px solid #bfd5f6; border-radius: 9px; }
 .tour-top, .tour-nav { display: flex; align-items: center; justify-content: space-between; }
@@ -415,7 +425,7 @@ body.dark .people .meta, body.dark .combined-values .meta { color: #adb7c4; }
 </style>
 </head>
 <body>
-<button type="button" id="tour-start" title="Alt+Shift+W" aria-keyshortcuts="Alt+Shift+W" aria-expanded="false" aria-controls="tour">How the list works <span aria-hidden="true">→</span></button>
+<button type="button" id="tour-start" title="Alt+Shift+W" aria-keyshortcuts="Alt+Shift+W" aria-expanded="false" aria-controls="tour">Take the tour <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></button>
 <button type="button" id="tour-resume" hidden title="Alt+Shift+R" aria-keyshortcuts="Alt+Shift+R" aria-controls="tour">Resume tour</button>
 <aside id="tour" aria-labelledby="tour-heading" hidden>
   <div class="tour-top"><span id="tour-count"></span><select id="tour-jump" aria-label="Jump to a tour step" aria-keyshortcuts="Alt+Shift+J" title="Jump to a step · Alt+Shift+J"></select><button type="button" id="tour-exit" title="Escape" aria-keyshortcuts="Escape">Exit tour</button></div>
@@ -3467,7 +3477,7 @@ function makeWalkthrough() {
   const card = $('tour'), start = $('tour-start'), back = $('tour-back'), next = $('tour-next');
   const jump = $('tour-jump'), resume = $('tour-resume'), bookmark = STORE + '-tour';
   let step = -1, targets = [], preferred, expanded, detailRow, switching = false;
-  let saved = 0;
+  let saved = 0, requested;
   try { saved = Number(localStorage.getItem(bookmark)); } catch { /* No persistent storage. */ }
   function remember(n) {
     saved = n;
@@ -3630,7 +3640,12 @@ function makeWalkthrough() {
     }
   }
   function go(n) {
-    if (!result) return;
+    if (!result) {
+      requested = n;
+      start.setAttribute('aria-busy', 'true');
+      start.firstChild.textContent = 'Starting tour… ';
+      return;
+    }
     if (step < 0) preferred = settings.mode;
     const steps = tourSteps(result);
     if (n >= steps.length) { close(true); return; }
@@ -3677,7 +3692,15 @@ function makeWalkthrough() {
     const steps = tourSteps(result);
     if (steps[step]?.[4]) go(steps.findIndex(x => x[4] === mode));
   }
-  return { choose, get savedMode() { return step < 0 ? settings.mode : preferred; }, get showingCauses() { return !!expanded; }, get active() { return step >= 0; }, place };
+  function ready() {
+    if (requested === undefined) return;
+    const n = requested;
+    requested = undefined;
+    start.removeAttribute('aria-busy');
+    start.firstChild.textContent = 'Take the tour ';
+    go(n);
+  }
+  return { ready, choose, get savedMode() { return step < 0 ? settings.mode : preferred; }, get showingCauses() { return !!expanded; }, get active() { return step >= 0; }, place };
 }
 
 // The page. Assumes the engine (rank, losses, defaultSettings) and DATA
@@ -4884,6 +4907,7 @@ function show(r, made) {
   $('output').style.opacity = '';
   heads();
   render();
+  tour.ready();
 }
 
 // The parts of the page that need only what is known before the first entry.
