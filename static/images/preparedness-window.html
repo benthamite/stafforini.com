@@ -290,6 +290,16 @@ body.dark .tour-track { background: #405067; }
   #tour dl div { display: flex; justify-content: space-between; align-items: baseline; }
   #tour dd { font-size: 15px; }
 }
+.hour.tour-target, .field.tour-target, .col.tour-target, tr.tour-target {
+  background: rgba(84, 134, 220, 0.12);
+  outline-offset: 2px;
+}
+.col.tour-target { outline-offset: -1px; }
+@media (max-width: 560px) {
+  .chart-tools .field.risk { flex-wrap: wrap; max-width: 100%; }
+  .chart-tools .field.risk .range { width: 100%; }
+  .values .field { width: 100%; }
+}
 </style>
 </head>
 <body>
@@ -3169,53 +3179,92 @@ function tourExample(r) {
   return { row, above, hazard, amount, time };
 }
 
+// The date changes the introduction only. The model estimates a fixed window.
+function tourHorizon(now = new Date()) {
+  const end = WINDOW.startYear + Math.max(...WINDOW.horizons);
+  const date = new Date(end, 0, 1);
+  const days = Math.ceil((date - now) / 86400000);
+  const months = Math.round(days / 30.4375);
+  const duration = months >= 12 && months % 12 === 0
+    ? (months === 12 ? 'one year' : months / 12 + ' years')
+    : months > 1 ? months + ' months' : months === 1 ? 'one month' : days + (days === 1 ? ' day' : ' days');
+  const timing = days <= 0 ? 'That date has passed.' : `That’s about <b>${duration}</b> from today.`;
+  return `The model assumes superintelligence arrives at the end of ${end - 1}. ${timing} The figures cover all of ${WINDOW.startYear}–${end - 1}.`;
+}
+
+// The three perspectives share one household. Only walk through inputs the
+// reader can actually see on the selected tab.
+function valueSteps(mode) {
+  const field = (key, heading, text) => [`[data-f="${key}"]`, heading, `<p>${text}</p>`];
+  if (mode === 'impartial') return [
+    field('hourValue', 'What is an hour of work worth?', 'How much would you have to donate to an effective cause to do as much good as one extra hour of this person’s work? If the answer is $100, protecting three hours of work is worth $300. Their hourly wage can be quite different.'),
+    field('hoursPerYear', 'How much work is at stake?', 'Use the hours this person spends doing that work in a typical year. At 1,825 hours a year, a week of illness costs about 35 hours of work. Include unpaid work if you counted its impact in the previous step.'),
+    field('survivalYears', 'What could this person contribute afterwards?', 'The model already counts work lost between a death and the end of the period. This field covers only what comes afterwards. If the good this person could do then is worth three years of their work today, enter 3. Zero leaves that future contribution out.'),
+    ['#ordinaryLife', 'Does it help on ordinary days?', '<p>An air purifier might prevent a missed day of work even without a disaster. This option adds the value of those extra working hours during the model period. It leaves the purchase cost unchanged.</p>'],
+    ['#prepWorkShare', 'Which hours would preparing replace?', '<p>Suppose preparing takes two hours. If one would have gone to work and the other to leisure, the work share is 50%. Impartial charges for one hour of lost work. Combined also counts the hour of leisure.</p>'],
+    ['#givingLossShare', 'Would a financial loss reduce your giving?', '<p>Imagine losing $1,000 in a disaster. If you would eventually give $100 less to good causes, the share is 10%. If your donations would stay the same, it’s 0%, even if you normally donate 10% of your income.</p><p>This percentage applies to losses prevented. The full price of preparing still competes with other ways of doing good.</p>'],
+  ];
+  if (mode === 'personal') return [
+    field('qalyUsd', 'How much do you value a year in full health?', 'A quality-adjusted life year, or QALY, means one year in full health or two years at half that quality. The model uses what you would pay for one such year to value smaller losses too, such as a week of illness.'),
+    field('survivalQalys', 'What is surviving beyond the period worth?', 'A death costs the healthy time a person would have had before the end of the period. This separate field values their life afterwards. Entering 10 means that future life is worth ten years in full health today.'),
+    ['#ownHourUsd', 'What is your own time worth?', '<p>How much would you pay to save an hour of your time? At $20 per hour, a two-hour errand adds $40 to the cost of preparing. Personal uses this rate for all preparation time. Combined uses it for leisure only.</p>'],
+  ];
+  return [
+    ['.mode', 'When two benefits justify one purchase', '<p>Suppose an item costs $100 and takes no time to buy. It protects $60 worth of your health and lets you do as much good as a $70 donation. Neither reason alone justifies the price. Together they give a benefit of <b>$130</b> for a cost of <b>$100</b>.</p>'],
+    ['.mode', 'Where Combined gets its figures', '<p>Combined uses the work values from Impartial and the health and leisure values from Personal. If you spend an hour preparing instead of working, it uses the work rate. If you give up leisure, it uses the personal rate.</p><p>Saving $100 counts as $100 whether you would spend it on yourself or donate it. That’s why the share of losses that would reduce giving has no effect here.</p>'],
+  ];
+}
+
 function tourSteps(r) {
   const { row, above, hazard, amount, time } = tourExample(r);
   const name = row && esc(plainName(row.first));
   const risk = hazard && esc(barName(hazard.id));
-  const description = row && row.first.items.map(x => ITEM[x.id].spec).filter(Boolean).join(' ');
   const people = settings.people.length;
   const mode = { impartial: 'Impartial', personal: 'Personal', combined: 'Combined' }[settings.mode];
-  const chance = hazard && colText(hazard.id, hazard.p);
   const conditional = hazard && hazard.per === 'window' && hazard.p > 0 && hazard.p <= 1 && !isCount(hazard.id);
   const numbers = (...pairs) => '<dl>' + pairs.map(([key, v]) => `<div><dt>${key}</dt><dd>${v}</dd></div>`).join('') + '</dl>';
-  const example = row ? `We’ll follow the first entry on your <b>${mode}</b> list, <b>${name}</b>. The example updates if you change your answers.` :
-    'There are no more purchases to rank with these settings. You can still follow how the model makes its decisions.';
-  const valueText = {
-    impartial: 'How much would you have to donate to do as much good as an extra hour of work? That amount is the value of the hour. If losing $1,000 would cut your giving by $100, enter 10% for the share of losses that reduces giving. Preparation still costs its full amount.',
-    personal: 'A quality-adjusted life year (QALY) is one year in full health or two years at half that quality. Set what you would pay for one such year. The model also counts all money saved and charges for your time.',
-    combined: 'Combined uses work values from Impartial and health and leisure values from Personal. A dollar kept and a dollar donated carry equal weight. Financial savings count once. Time spent preparing comes partly from work and partly from leisure.',
-  }[settings.mode];
+  const id = Object.keys(DATA.hazards).find(key => chanceOf(key) && DATA.hazards[key].window && key in lossesNow().p);
+  const range = id && chanceOf(id);
+  const example = id && esc(barName(id));
+  const chance = id && colText(id, chancesNow()[id]);
   return [
-    ['#controls > .panels', 'Start with your household',
-      `<p>Which preparations would help enough to justify their cost? The model compares the same household with and without each preparation over the two years before superintelligence is assumed to arrive.</p>
-       <p>Your household has <b>${people} ${people === 1 ? 'person' : 'people'}</b>. One stove can serve everyone, but each person needs their own mask. The budget limits what you can pay upfront.</p><p>${example}</p>`],
-    ['#controls > .chart', 'How likely is the danger?',
-      `<p>Each column describes a possible cause of harm. The estimates are uncertain. Drag a column or type a percentage to use your own estimate. The slider moves several risks tied to AI together.</p>
-       <p>${hazard ? `Of the risks shown here, <b>${risk}</b> accounts for the largest part of the benefit of <b>${name}</b>. The chart shows <b>${chance}</b> ${isCount(hazard.id) ? 'expected incidents' : 'as the chance of at least one occurrence'} over the whole period.` : 'A chance of 10% means the event happens in about one out of ten possible futures.'}</p>`],
-    ['#cause-panel', 'What happens if it occurs?',
-      `<p>One event can cause several problems. A pandemic can make someone ill and interrupt supplies. A mask can reduce illness even if it does nothing to restock the shops.</p>
-       ${description ? `<p><b>${name}</b> — ${esc(description)}</p>` : ''}
-       <p>Open <b>What each cause does</b> below. Ask which consequences this preparation could reduce. The model credits only the harm it prevents.</p>`],
-    ['.mode', 'Choose what you want to protect',
-      `<p><b>Impartial</b> asks whether preparing does more good than donating or supporting another programme. It values work and giving preserved.</p>
-       <p><b>Personal</b> counts your household’s health, life and money. <b>Combined</b> brings both perspectives together and counts each expense once.</p>
-       <p>Try another tab below. The household and risks stay the same, but your example may change.</p>`],
-    [combinedMode() ? '.mode' : '.worth', `How ${mode} puts a price on harm`,
-      `<p>${valueText}</p><p>The model separates what you lose before superintelligence from the value of being alive afterwards. Your chance of existential catastrophe reduces that later value. For example, a 20% chance leaves 80% of it.</p>`],
-    ['#loss-title', 'From possible harm to expected loss',
-      `<p>The chart estimates losses without preparations, averaging across futures where a disaster happens and those where it doesn’t. It leaves financial losses to the item calculations.</p>
-       ${conditional ? `<p>Apply the same idea to <b>${name}</b>. For <b>${risk}</b>, multiply the chance by the average harm avoided if it happens.</p>${numbers(['Chance', Number((100 * hazard.p).toPrecision(6)) + '%'], ['Benefit if it happens', toCent(amount / hazard.p)], ['Expected benefit', toCent(amount)])}<p>These dollars include the value of ${combinedMode() ? "work and health" : forSelf() ? "health and life" : "work"} preserved. The calculation uses unrounded figures and adds benefits across causes.</p>` :
-       '<p>For example, a 10% chance of avoiding a $500 loss gives an expected benefit of $50. That is an average, not a promised payout.</p>'}`],
+    ['#controls > .panels:has(#budget)', 'Start with your household',
+      `<p>Which preparations would be worth their cost? The model compares your household with and without each preparation.</p>
+       <p>${tourHorizon()}</p>
+       <p>Your household has <b>${people} ${people === 1 ? 'person' : 'people'}</b>. One stove can serve everyone, but each person needs their own mask.</p>`],
+    [id ? `[data-col="${id}"]` : '.cols-wrap', 'How likely is each danger?',
+      `<p>Each column shows a risk. ${id ? `For example, the highlighted column gives <b>${example}</b> a <b>${chance}</b> chance of happening at least once during the period.` : 'A 10% chance means an event occurs in about one out of ten possible futures.'}</p>
+       <p>These are uncertain estimates. You can drag a column or type your own number. An asterisk marks a figure you’ve set yourself.</p>`],
+    ...(range ? [['#riskView', 'How does the risk slider work?',
+      `<p>Each risk tied to AI has its own range. The middle uses the best estimate. Moving left takes each risk toward its lower estimate, and moving right takes it toward its higher one. Any figure you set yourself stays fixed.</p>
+       <p>Here’s the range for <b>${example}</b>.</p>${numbers(['Optimistic', pct(range.lo) + '%'], ['Best estimate', pct(range.best) + '%'], ['Pessimistic', pct(range.hi) + '%'])}`]] : []),
+    ['#catastropheChance', 'What if nobody survives superintelligence?',
+      '<p>This probability affects only the value of being alive after the assumed arrival date. At a 20% chance of existential catastrophe, the model counts 80% of that later value. It still counts everything protected before then.</p>'],
+    ['#cause-panel', 'What happens if a disaster strikes?',
+      `<p>The columns above tell you how often a disaster occurs. The tables below describe what happens <b>if it occurs</b>. A pandemic can make people ill and interrupt supplies. Each consequence has its own likelihood and duration.</p>
+       <p>A mask might reduce illness while doing nothing to restock the shops. The model credits each preparation only for the harm it prevents.</p>`],
+    ['.mode', 'Three ways to decide what’s worth buying',
+      `<p><b>Impartial.</b> Would preparing do more good than donating the same money or funding another programme? A backup battery might let you keep doing useful work. Preventing a financial loss might also let you keep donating. Individuals and organisations can both ask this question.</p>
+       <p><b>Personal.</b> What would you pay to protect yourself and the people you live with? The battery might keep medicine cold, prevent illness or spare you an expensive hotel stay. This list counts those benefits even if nobody misses work.</p>
+       <p><b>Combined.</b> What if you care about both? This list adds the good you can do for others to the benefit to your household. It assumes an extra dollar for yourself matters as much to you as an extra dollar donated effectively. Each dollar spent or saved counts once.</p>
+       <p>The next steps explain the <b>${mode}</b> tab. Choosing a different tab changes which settings the tour covers.</p>`],
+    ...valueSteps(settings.mode),
+    ['#loss-title', 'What would you lose without preparing?',
+      '<p>The chart averages across possible futures, including those in which nothing happens. A 10% chance of losing $500 worth of work or health gives an expected loss of $50.</p><p>This chart leaves out financial losses. The list below counts the money each preparation could save according to your chosen perspective.</p>'],
+    ['#output', 'Where does the first item’s benefit come from?',
+      row ? `<p>The first entry on your <b>${mode}</b> list is <b>${name}</b>. ${hazard ? `Of the risks in the chart, <b>${risk}</b> contributes the most to this entry’s benefit.` : ''}</p>
+       ${conditional ? `<p>Multiply the chance of this event by the average harm avoided if it happens.</p>${numbers(['Chance', Number((100 * hazard.p).toPrecision(6)) + '%'], ['Benefit if it happens', toCent(amount / hazard.p)], ['Expected benefit', toCent(amount)])}` : ''}
+       <p>The coloured bar shows each risk’s share of the benefit. Adding the contributions across causes, plus any gains in ordinary life, gives <b>${money(row.valueUsd)}</b> in total.</p>` : '<p>There are no more purchases to rank with these settings. The model normally shows the risks each purchase protects against in a coloured bar.</p>'],
     ['#output', 'Is the preparation worth its cost?',
-      row ? `<p>Look for <b>${name}</b> in row 1. It takes <b>${whole(row.upfrontUsd)}</b> upfront. Total cost includes <b>${toCent(row.costUsd - time)}</b> of extra spending over the period and <b>${toCent(time)}</b> for time spent preparing.</p>
+      row ? `<p><b>${name}</b> takes <b>${whole(row.upfrontUsd)}</b> upfront. Total cost includes <b>${toCent(row.costUsd - time)}</b> of extra spending over the period and <b>${toCent(time)}</b> for time spent preparing.</p>
        ${numbers(['Expected benefit', money(row.valueUsd)], ['Total cost', money(row.costUsd)], ['Benefit ÷ cost', ratioText(row.ratio)])}
-       <p>${row.costUsd > 0 ? 'The list ranks items by benefit per dollar of cost. A ratio above 1 means the expected benefit exceeds the cost.' : 'With no extra cost, any positive benefit is worthwhile.'} Click the item name to see the breakdown. The coloured bar shows where the benefit comes from, not the chance of each disaster.</p>` :
-       '<p>The list compares expected benefit with total cost. A ratio above 1 means the benefit exceeds the cost. Tick only what you have so the model can rank what remains.</p>'],
+       <p>${row.costUsd > 0 ? 'The list ranks items by benefit per dollar of cost. A ratio above 1 means the expected benefit exceeds the cost.' : 'With no extra cost, any positive benefit is worthwhile.'}</p>` : '<p>The list compares expected benefit with total cost. A ratio above 1 means the benefit exceeds the cost.</p>'],
+    ['#budget', 'How much can you spend now?',
+      `<p>Your upfront budget limits how much cash you need today. Suppose a $100 supply of food replaces groceries you would buy anyway. You still need the $100 now, even if the extra cost is only storage and waste.</p><p>${settings.budget === undefined ? 'A blank budget sets no limit.' : `Your limit is <b>${whole(settings.budget)}</b>.`}</p>`],
     ['#summary', 'Decide where to stop',
-      `<p>After each choice the model asks what the next item adds. If a battery already keeps your laptop running, another battery may add little. Tick <b>Have</b> beside anything you own to update the order.</p>
+      `<p>After each choice the model asks what the next item adds. If a battery already keeps your laptop running, another battery may add little. Ticking <b>Have</b> beside anything you own updates the order.</p>
        <p><b>${above} ${above === 1 ? 'entry clears' : 'entries clear'} both tests</b> on your ${mode} list. Expected benefit must exceed total cost and cumulative upfront spending must fit your budget. ${settings.budget === undefined ? 'You haven’t set a spending limit.' : `Your upfront limit is ${whole(settings.budget)}.`}</p>
-       <p>Try changing an uncertain estimate and see which purchases still qualify. You can copy the list or save a link with your settings below.</p>`],
+       <p>You can copy the list or save a link with your settings below.</p>`],
   ];
 }
 
@@ -3223,10 +3272,22 @@ function tourSteps(r) {
 // iframe on the note. Reattach after a controls redraw without taking focus.
 function makeWalkthrough() {
   const card = $('tour'), start = $('tour-start'), back = $('tour-back'), next = $('tour-next');
-  let step = -1, target;
+  let step = -1, targets = [], currentMode, expanded, detailRow;
+  function clearHighlights() {
+    for (const node of targets) node.classList.remove('tour-target');
+    targets = [];
+    detailRow?.remove();
+    detailRow = null;
+  }
+  function restoreCauses() {
+    if (!expanded) return;
+    expanded.open = !!settings.showCauses;
+    expanded = null;
+  }
   function close(finished) {
     step = -1;
-    target?.classList.remove('tour-target');
+    clearHighlights();
+    restoreCauses();
     card.hidden = true;
     start.setAttribute('aria-expanded', 'false');
     fit();
@@ -3238,13 +3299,46 @@ function makeWalkthrough() {
   function place(move = false) {
     if (step < 0 || !result) return;
     const steps = tourSteps(result);
+    // Selecting a different perspective can change the length of the tour.
+    const choice = steps.findIndex(([selector]) => selector === '.mode');
+    if (currentMode !== settings.mode && step > choice) step = choice;
+    currentMode = settings.mode;
     if (step >= steps.length) { close(true); return; }
     const [selector, title, text] = steps[step];
-    const subject = document.querySelector(selector);
-    const anchor = selector === '.worth' ? subject.parentElement : subject;
-    target?.classList.remove('tour-target');
-    target = anchor;
-    target.classList.add('tour-target');
+    clearHighlights();
+    if (selector !== '#cause-panel') restoreCauses();
+    const subjects = [...document.querySelectorAll(selector)];
+    // Hazard columns appear after the first redraw of a changed household.
+    if (!subjects.length && selector.startsWith('[data-col')) return;
+    const subject = subjects[0];
+    let anchor = subject;
+    targets = subjects;
+    if (selector === '#cause-panel') {
+      expanded = subject;
+      expanded.open = true;
+    } else if (selector === '#output') {
+      const first = subject.querySelector('tr.entry:not(.have)');
+      if (first) {
+        targets = [first];
+        // Keep a detail already opened by the reader intact.
+        if (!first.nextElementSibling?.classList.contains('detail')) {
+          const { row } = tourExample(result);
+          first.insertAdjacentHTML('afterend', `<tr class="detail"><td colspan="2"></td><td colspan="${first.cells.length - 2}">${detail(row.first, row.entries)}</td></tr>`);
+          detailRow = first.nextElementSibling;
+        }
+      }
+    } else if (subject.matches('.col')) {
+      anchor = subject.closest('.cols-wrap');
+      anchor.scrollLeft = subject.offsetLeft - anchor.offsetLeft - 40;
+    } else if (subject.matches('[data-f]')) {
+      targets = subjects.map(input => input.closest('label'));
+      anchor = subject.closest('.person');
+    } else if (subject.matches('input')) {
+      const field = subject.closest('.field');
+      targets = [field];
+      anchor = field.closest('.values, .chart-tools') || field;
+    }
+    for (const node of targets) node.classList.add('tour-target');
     if (card.nextElementSibling !== anchor) anchor.before(card);
     card.hidden = false;
     start.setAttribute('aria-expanded', 'true');
@@ -3279,7 +3373,7 @@ function makeWalkthrough() {
       go(step + (ev.key === 'ArrowRight' ? 1 : -1));
     }
   });
-  return { get active() { return step >= 0; }, place };
+  return { get showingCauses() { return !!expanded; }, get active() { return step >= 0; }, place };
 }
 
 // The page. Assumes the engine (rank, losses, defaultSettings) and DATA
@@ -3964,7 +4058,7 @@ function readControls() {
   s.parameters = s.parameters || {};
   s.catastropheChance = Math.min(1, Math.max(0, (Number($('catastropheChance').value) || 0) / 100));
   s.budget = num0($('budget').value);
-  s.showCauses = $('cause-panel').open;
+  if (!tour.showingCauses) s.showCauses = $('cause-panel').open;
 }
 
 function save() {
@@ -4582,6 +4676,7 @@ $('controls').addEventListener('click', (ev) => {
   }
 });
 $('controls').addEventListener('toggle', () => {
+  if (tour.showingCauses || !!settings.showCauses === $('cause-panel').open) return;
   settings.showCauses = $('cause-panel').open;
   save();
   fit();
