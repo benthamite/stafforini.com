@@ -424,15 +424,15 @@ body.dark .people .meta, body.dark .combined-values .meta { color: #adb7c4; }
 </style>
 </head>
 <body>
-<button type="button" id="tour-start" title="Alt+Shift+W" aria-keyshortcuts="Alt+Shift+W" aria-expanded="false" aria-controls="tour">Take the tour <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></button>
+<button type="button" id="tour-start" aria-expanded="false" aria-controls="tour">Take the tour <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></button>
 <aside id="tour" aria-labelledby="tour-heading" hidden>
-  <div class="tour-top"><span id="tour-count"></span><select id="tour-jump" aria-label="Jump to a tour step" aria-keyshortcuts="Alt+Shift+J" title="Jump to a step · Alt+Shift+J"></select><button type="button" id="tour-exit" title="Escape" aria-keyshortcuts="Escape">Exit tour</button></div>
+  <div class="tour-top"><span id="tour-count"></span><select id="tour-jump" aria-label="Jump to a tour step"></select><button type="button" id="tour-exit">Exit tour</button></div>
   <div class="tour-track"><div id="tour-progress"></div></div>
   <h2 id="tour-heading" tabindex="-1" aria-describedby="tour-text"></h2>
   <div id="tour-text"></div>
   <div class="tour-nav">
-    <button type="button" id="tour-back" title="←" aria-keyshortcuts="ArrowLeft">Back</button>
-    <button type="button" id="tour-next" title="→" aria-keyshortcuts="ArrowRight">Next</button>
+    <button type="button" id="tour-back">Back</button>
+    <button type="button" id="tour-next">Next</button>
   </div>
 </aside>
 <div class="summary" id="window-note"></div>
@@ -3669,18 +3669,6 @@ function makeWalkthrough() {
   back.addEventListener('click', () => go(step - 1));
   next.addEventListener('click', () => go(step + 1));
   $('tour-exit').addEventListener('click', () => close(false));
-  document.addEventListener('keydown', ev => {
-    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey) return;
-    if (ev.altKey && ev.shiftKey && ev.code === 'KeyW') { ev.preventDefault(); go(saved); return; }
-    if (ev.altKey && ev.shiftKey && ev.code === 'KeyJ') { ev.preventDefault(); if (step < 0) go(saved); jump.focus(); return; }
-    if (ev.target === jump && ev.key !== 'Escape') return;
-    if (step < 0 || ev.altKey || ev.shiftKey) return;
-    if (ev.key === 'Escape') close(false);
-    else if (card.contains(ev.target) && ['ArrowRight', 'ArrowLeft'].includes(ev.key)) {
-      ev.preventDefault();
-      go(step + (ev.key === 'ArrowRight' ? 1 : -1));
-    }
-  });
   function choose(mode) {
     if (step < 0) return;
     preferred = mode;
@@ -3913,8 +3901,8 @@ const HELP = {
   'add-person': 'Add another member. Shared items (water, food, a stove) are bought once for the household; personal items (respirators, vaccinations, a go-bag) become one entry per member.',
   'mode.impartial': 'How much good could you keep doing for others? Impartial focuses on your productivity as an altruist. It compares the cost of preparing with the value of the work and donations you could preserve.',
   'mode.combined': 'Combined weighs the social impact of your work alongside your household’s welfare. It uses your work settings from Impartial and your health and time values from Personal. Each dollar spent or saved counts once.',
-  annualSpending: 'Usual yearly spending by everyone in your household, excluding taxes, donations and savings. This suggests prices for health and time in Personal and Combined. Your own prices take priority. Alt+Shift+S.',
-  impactWeight: 'How much would you give up to preserve the impact of your work, as a percentage of the donation that would do as much good? This changes Combined alone. Alt+Shift+I.',
+  annualSpending: 'Usual yearly spending by everyone in your household, excluding taxes, donations and savings. This suggests prices for health and time in Personal and Combined. Your own prices take priority.',
+  impactWeight: 'How much would you give up to preserve the impact of your work, as a percentage of the donation that would do as much good? This changes Combined alone.',
   'mode.personal': 'How much better off would you and the people you live with be? Personal focuses on your household’s welfare. It counts the financial losses you avoid and what you’d pay to prevent illness, hardship and premature death.',
   'p.qalyUsd': 'What would you pay for one more year of this person’s life in full health? The starting price of $751,000 uses the US Department of Health and Human Services estimate of $726,000 in 2025 dollars, adjusted to 2027 dollars. Entering household spending adjusts the suggestion further.',
   ownHourUsd: 'What would you pay to save an hour of preparation time? Consider when you would prepare and what you would give up. Personal and Combined use this price for every hour.',
@@ -3924,7 +3912,7 @@ const HELP = {
   givingLossShare: 'If losing $1,000 would reduce your household’s eventual donations or other altruistic spending by $100, enter 10%. Enter 0% if giving would stay the same. The full cost of preparing always counts.',
   'cause-panel': 'For each cause tied to AI: its chance, and what it does to a household that has not prepared.',
   riskView: 'Moves the chance of every cause tied to AI together, from the best estimate in the middle towards the low end (optimistic) or the high end (pessimistic) of its own range. A chance you typed yourself stays as you typed it.',
-  budget: 'How much you are willing to spend upfront. A line in the list marks where the running total crosses it. Alt+Shift+B.',
+  budget: 'How much you are willing to spend upfront. A line in the list marks where the running total crosses it.',
   reset: 'Go back to the default settings. Everything you changed will be cleared.',
   'survive-title': 'The risk of being killed by one of the causes above, for one person: the average of the household. Ordinary causes of death are left out. An existential catastrophe is not among the causes; you can enter its chance under their chart.',
   'loss-title': 'What each consequence is expected to cost a household that has not prepared, in US dollars: the work lost, at each member\'s hour value, and, for the deaths it brings, the value of surviving past superintelligence if you enter one. Where several failures, such as no electricity and no internet, fall on the same days, those days are counted once and shared between them.',
@@ -4140,9 +4128,8 @@ function causeDetails(id, probability) {
     <td><div class="cause-share"><span class="cause-track" aria-hidden="true"><i class="${color}"${p ? '' : ' hidden'} style="width:${100 * p}%"></i></span>${pct(p)}%</div></td>
     <td>${duration(days.p50)}</td><td>${duration(days.p90)}</td>
   </tr>`;
-  const key = (causeIds.indexOf(id) + 1) % 10;
   return `<details class="cause cause-report" data-cause="${id}"${expandedCauses.has(id) ? ' open' : ''}>
-    <summary aria-keyshortcuts="${key}" title="Toggle this cause with ${key} while a cause heading has focus">
+    <summary>
       <i class="cause-dot ${color}" aria-hidden="true"></i>
       <span>${label}</span><b id="chance-${id}">${colText(id, probability)}</b>
     </summary>
@@ -4454,7 +4441,9 @@ function readControls() {
     s.ordinaryLife = $('ordinaryLife').checked;
     s.givingLossShare = Math.min(1, Math.max(0, Number($('givingLossShare').value) / 100));
     s.ownHourUsd = num0($('ownHourUsd').value);
-    s.prepWorkShare = $('prepWorkShare').value === '' ? 0.5 : Math.min(1, Math.max(0, Number($('prepWorkShare').value) / 100));
+    const share = $('prepWorkShare');
+    if (share.value === '') share.value = String(100 * DATA.defaults.prepWorkShare);
+    s.prepWorkShare = Math.min(1, Math.max(0, Number(share.value) / 100));
   }
   const mode = [...document.querySelectorAll('#controls input[name="mode"]')].find((el) => el.checked);
   if (mode) s.mode = mode.value;
@@ -5070,15 +5059,7 @@ const letGo = (ev) => {
 $('controls').addEventListener('pointerup', letGo);
 $('controls').addEventListener('pointercancel', letGo);
 $('controls').addEventListener('keydown', (ev) => {
-  if (ev.target.matches('.cause-report > summary') && /^[0-9]$/.test(ev.key) && !ev.altKey && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey) {
-    const report = $('causes').querySelectorAll('.cause-report')[(Number(ev.key) + 9) % 10];
-    if (report) {
-      ev.preventDefault();
-      report.open = !report.open;
-      report.querySelector('summary').focus();
-    }
-    return;
-  }
+  // Standard keyboard operation for the focused risk slider.
   const col = ev.target.classList && ev.target.classList.contains('stick') && ev.target.closest('[data-col]');
   const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 5, PageDown: -5, Home: -1000, End: 1000 }[ev.key];
   if (!col || !by) return;
@@ -5218,16 +5199,7 @@ function showTip(el, text, delay) {
   }, delay);
 }
 document.addEventListener('mouseover', (ev) => {
-  const tab = ev.target.closest('.mode label');
-  if (tab) {
-    const number = Array.from(tab.parentElement.children).indexOf(tab) + 1;
-    showTip(tab, `Alt+Shift+${number}`, 300);
-    return;
-  }
   const found = helpAt(ev.target);
-  if (found && ev.target.closest('.field')?.querySelector('#givingLossShare')) {
-    found[1] += ' Shortcut: Alt+Shift+G.';
-  }
   // Beside the parts of a consequence's bar there is nothing to tell.
   if (found && !found[0].matches('.track')) showTip(found[0], found[1], found[0].matches('.seg, .part') ? 0 : 300);
   else hideTip();
@@ -5241,22 +5213,6 @@ document.addEventListener('mouseleave', hideTip);
 document.addEventListener('mousedown', hideTip);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') hideTip();
-  if (!ev.altKey || !ev.shiftKey || ev.ctrlKey || ev.metaKey) return;
-  if (/^Digit[123]$/.test(ev.code)) {
-    ev.preventDefault();
-    const selector = '.mode label:nth-child(' + ev.code.slice(-1) + ') input';
-    document.querySelector(selector).click();
-    document.querySelector(selector).focus();
-  }
-  if (ev.code === 'KeyS' || (ev.code === 'KeyI' && combinedMode())) {
-    ev.preventDefault();
-    $(ev.code === 'KeyS' ? 'annualSpending' : 'impactWeight').focus();
-  }
-  if (ev.code === 'KeyB') { ev.preventDefault(); $('budget').focus(); }
-  if (ev.code === 'KeyG' && settings.mode === 'impartial') {
-    ev.preventDefault();
-    $('givingLossShare').focus();
-  }
 });
 window.addEventListener('scroll', hideTip, true);
 
