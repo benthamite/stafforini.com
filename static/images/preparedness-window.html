@@ -405,7 +405,7 @@ body.dark .people .meta, body.dark .combined-values .meta { color: #adb7c4; }
 .worth .prow:has(.hour[hidden] [data-f=hourValue]) { grid-template-columns: 1fr 1.3fr; max-width: 590px; }
 .worth .prow .who { grid-column: 1/-1; color: inherit; overflow-wrap: anywhere; }
 .worth .prow .hour { display: grid; gap: 6px; white-space: normal; min-width: 0; }
-.worth .pv { margin-top: 9px; }
+.worth .pv { margin-top: 9px; white-space: pre-line; line-height: 1.6; }
 .weighted-hours > div, .survival-pairs > div { padding: 8px 0; border-bottom: 1px solid #828da833; }
 .weighted-hours span { display: inline-block; min-width: 96px; }
 #combined-survival { margin-top: 18px; }
@@ -3972,8 +3972,13 @@ const nextId = () => 1 + Math.max(0, ...settings.people.map((p) => Number(p.id) 
 function memberValueText(out, p = {}) {
   let health = '';
   if (forSelf() || combinedMode()) {
-    const q = DATA.parameters[`personal.yearQuality.${p.age}`], round = (x) => whole(Number(x.toPrecision(3)));
-    health = `A year of life before superintelligence is worth ${round(q * qalyOf(p))}: at this age, ${q} of a year in full health. Surviving past it is worth ${round(survivingOf(p) * qalyOf(p))}, if there is no existential catastrophe.`;
+    const age = AGE_OPTIONS.find(([id]) => id === p.age)[1];
+    const quality = DATA.parameters[`personal.yearQuality.${p.age}`];
+    const price = qalyOf(p), years = survivingOf(p);
+    const risk = settings.catastropheChance || 0;
+    health = `Before superintelligence, the model counts one year of life for someone ${p.age === 'child' ? '' : 'aged '}${age} as ${quality} years in full health, the average for that age group. At ${rateText(price)} per QALY, that year is worth ${whole(quality * price)}.`
+      + `\nAfter superintelligence, the estimate covers the rest of this person’s life. ${years} ${years === 1 ? 'QALY is' : 'QALYs are'} worth ${whole(years * price)} if there is no existential catastrophe.`
+      + (risk ? ` With a ${Number((risk * 100).toFixed(2))}% chance of catastrophe, the model counts ${whole(years * price * (1-risk))}.` : '');
   }
   if (forSelf()) return health;
   const y = Number(p.survivalYears) || 0;
