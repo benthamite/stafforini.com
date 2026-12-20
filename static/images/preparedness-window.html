@@ -3336,11 +3336,16 @@ function tourSteps(r) {
        <p><b>Combined.</b> What if you care about both? This list adds the good you can do for others to the benefit to your household. It assumes an extra dollar for yourself matters as much to you as an extra dollar donated effectively. Each dollar spent or saved counts once.</p>
        <p>The next steps explain the <b>${mode}</b> tab. Choosing a different tab changes which settings the tour covers.</p>`],
     ...valueSteps(settings.mode),
-    ['#loss-title', 'What would you lose without preparing?',
-      '<p>The chart averages across possible futures, including those in which nothing happens. A 10% chance of losing $500 worth of work or health gives an expected loss of $50.</p><p>This chart leaves out financial losses. The list below counts the money each preparation could save according to your chosen perspective.</p>'],
+    ['#loss-title', 'What do the dollars in the chart mean?',
+      `<p>Suppose a storm cuts the power. ${forSelf() ? 'You might be willing to pay $500 to avoid the discomfort of several days without heating.' : combinedMode() ? 'The work you miss and the discomfort of going without heating might together be worth $500 to you.' : 'You might miss work that would have done as much good as a $500 donation.'} With a 10% chance of that outage, the bar for lost power would include <b>$50</b> on average.</p>
+       <p>The storm might also damage your roof. The model estimates property damage and other financial losses for the whole storm. It can’t tell how much belongs to the power outage or any other bar.</p>`],
+    ...(row ? [['#output', 'How do savings and expenses affect the list?',
+      `<p>Suppose a preparation would save you <b>$1,000</b> in roof repairs if the storm hits. At a 10% chance of a storm, you’d save <b>$100</b> on average.</p>
+       <p>${forSelf() ? 'Personal adds the full $100 to the value of any harm to your household that you avoid.' : combinedMode() ? 'Combined adds the $100 once to the value of protecting your work and well-being, however you split the savings between spending and donations.' : `Impartial counts only the donations you could still make thanks to those savings. At your setting of <b>${Number((100 * settings.givingLossShare).toFixed(2))}%</b>, that adds <b>${toCent(100 * settings.givingLossShare)}</b> to the value of any work you could still do.`}</p>
+       <p>If you spend an extra <b>$60</b> today to prepare, you pay it even if the storm never comes. The list compares the total expected benefit with the full $60 plus the value of your time.</p>`]] : []),
     ['#output', 'Where does the first item’s benefit come from?',
-      row ? `<p>The first entry on your <b>${mode}</b> list is <b>${name}</b>. ${hazard ? `Of the risks in the chart, <b>${risk}</b> contributes the most to this entry’s benefit.` : ''}</p>
-       ${conditional ? `<p>Multiply the chance of this event by the average harm avoided if it happens.</p>${numbers(['Chance', Number((100 * hazard.p).toPrecision(6)) + '%'], ['Benefit if it happens', toCent(amount / hazard.p)], ['Expected benefit', toCent(amount)])}` : ''}
+      row ? `<p>The first entry on your <b>${mode}</b> list is <b>${name}</b>. ${hazard ? `<b>${risk}</b> contributes the most to this entry’s benefit.` : ''}</p>
+       ${conditional ? `<p>Multiply the chance of this event by the average harm avoided if it happens.</p>${numbers(['Chance', hazard.p < 0.0001 ? 'Under 0.01%' : (100 * hazard.p).toFixed(2) + '%'], ['Benefit if it happens', toCent(amount / hazard.p)], ['Expected benefit', toCent(amount)])}` : ''}
        <p>The coloured bar shows each risk’s share of the benefit. Adding the contributions across causes, plus any gains in ordinary life, gives <b>${money(row.valueUsd)}</b> in total.</p>` : '<p>There are no more purchases to rank with these settings. The model normally shows the risks each purchase protects against in a coloured bar.</p>'],
     ['#output', 'Is the preparation worth its cost?',
       row ? `<p><b>${name}</b> takes <b>${whole(row.upfrontUsd)}</b> upfront. Total cost includes <b>${toCent(row.costUsd - time)}</b> of extra spending over the period and <b>${toCent(time)}</b> for time spent preparing.</p>
@@ -3728,7 +3733,7 @@ const OWN_COLUMN_HELP = {
   for: 'What share of its benefit comes from each risk. Point at a segment to see which risk it is and its share; click a bar for all of them.',
 };
 const COMBINED_HELP = {
-  'loss-title': 'The value of work and well-being lost, including the consequences of death. Financial losses are counted separately in the list.',
+  'loss-title': 'The value of work and well-being lost, including the consequences of death. The model estimates financial losses for each disaster as a whole.',
   benefit: 'The value of work, health and life preserved, plus financial losses prevented. Open an entry to see the amounts.',
   cost: 'Extra spending plus time taken from work and leisure, each at its own hourly value.',
 };
@@ -3844,7 +3849,7 @@ function controls() {
   <div class="meta mode-note">${esc(HELP[`mode.${s.mode}`])}</div>
   ${combinedMode() ? '' : `<div class="panels">${members.worth}</div>`}
   <div class="panel chart">
-    <h3 id="loss-title">What the causes would cost you</h3>
+    <h3 id="loss-title">${lossHeading()}</h3>
     <div class="summary" id="loss-total"></div>
     <div class="losses" id="losses"></div>
     <h3 id="survive-title">Your chance of dying before superintelligence</h3>
@@ -4072,11 +4077,13 @@ function lossRows() {
   return { rows, step, top: step * Math.ceil(most / step), total, after: Math.min(total, Math.max(0, sum(base.after || {}, (id) => scale(id, now[id] || 0)))) };
 }
 const lossHelp = (r) => r.parts.filter(([, x]) => x.usd >= 0.005 * r.usd && x.usd > 0).sort((a, b) => b[1].usd - a[1].usd);
+const lossHeading = () => combinedMode() ? 'Expected harm to work and well-being' : forSelf() ? 'Expected harm to your household’s well-being' : 'Expected loss of social impact from work';
+const financialScope = 'The bars show the value of harm from each disruption. The model estimates expenses and damage for the disaster as a whole, so the list accounts for them separately.';
 function drawLosses() {
   const { rows, step, top, total, after } = lossRows();
   const before = combinedMode() ? 'lost work, health and life before superintelligence' : forSelf() ? 'the illness, the hardship and the time a death takes before superintelligence' : 'the work lost before superintelligence';
   const parts = after >= 1 ? `<b>${lossUsd(total - after)}</b> for ${before}, and <b>${lossUsd(after)}</b> for the chance of not surviving it` : before;
-  $('loss-total').innerHTML = `If you don't prepare, you can expect to lose <b>${lossUsd(total)}</b>${settings.people.length > 1 ? ', all of you together' : ''}: ${parts}${combinedMode() ? '. The list below also counts financial losses prevented' : forSelf() ? ', at what you would pay to avoid them; the money a disaster would cost you is not in this figure' : settings.givingLossShare ? '. This chart excludes lost giving, which the list below includes' : ''}. This averages over the many cases where nothing happens and the few where a lot does.`;
+  $('loss-total').innerHTML = `If you don't prepare, you can expect to lose <b>${lossUsd(total)}</b>${settings.people.length > 1 ? ', all of you together' : ''}: ${parts}${forSelf() ? ', at what you would pay to avoid them' : ''}. This average includes cases where nothing happens. ${financialScope}`;
   const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, n) => n * step);
   const lines = ticks.map((t) => `<u style="left:${100 * t / top}%"></u>`).join(''), axis = ticks.map((t) => `<span style="left:${100 * t / top}%">${whole(t)}</span>`).join('');
   const own = (r, x) => `${shareText(r.usd > 0 ? x.usd / r.usd : 0)} ${x.label}`;
@@ -4367,7 +4374,7 @@ function protectsOf(e) {
 // another item work (test/window.test.mjs holds the data to that).
 const AGAINST_LABEL = {
   ...LOSS_LABEL, 'distraction+coworkers+others+practical': 'Worry, colleagues unable to work, caring for others, practical problems', rest: 'Making other things work',
-  money: 'Money lost', ordinaryLife: 'Work gained in ordinary life',
+  money: 'Financial losses prevented', ordinaryLife: 'Work gained in ordinary life',
 };
 // A part for several consequences at once: the estimates give one figure for them together.
 const againstName = (id) => id === 'money' && settings.mode === 'impartial' ? 'Reduced giving' : AGAINST_LABEL[id] || id.split('+').map((k) => LOSS_LABEL[k] || k).join('; ');
