@@ -260,9 +260,50 @@ body.dark .part { box-shadow: inset -1px 0 0 #1c1c1c; }
 body.dark .mode { border-bottom-color: #444; }
 body.dark .mode label { color: #999; }
 body.dark .mode label.on, body.dark .mode label:hover { color: inherit; }
+
+/* An inline explanation stays with its section in the embedded note. */
+#tour-start { display: inline-flex; align-items: center; gap: 12px; padding: 7px 12px; }
+#tour, #summary, #tour-start { scroll-margin-top: 20px; }
+#tour { --accent: #245ac1; grid-column: 1 / -1; margin: 16px 2px 14px; padding: 14px 18px 16px; background: #f2f7ff; border: 1px solid #bfd5f6; border-radius: 9px; }
+.tour-top, .tour-nav { display: flex; align-items: center; justify-content: space-between; }
+.tour-top { font-size: 12px; font-weight: 650; color: var(--accent); }
+#tour-exit { background: transparent; color: inherit; border: 0; padding-right: 0; }
+.tour-track { height: 3px; background: #245ac122; border-radius: 4px; margin: 6px 0 14px; }
+#tour-progress { height: 100%; background: var(--accent); border-radius: inherit; }
+#tour-heading { font-size: 19px; line-height: 1.25; letter-spacing: -0.015em; outline: none; }
+#tour p { line-height: 1.5; max-width: 78ch; margin-top: 7px; }
+#tour dl { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0; }
+#tour dt { font-size: 12px; }
+#tour dd { font-size: 18px; font-weight: 650; color: var(--accent); font-variant-numeric: tabular-nums; }
+.tour-nav { margin-top: 14px; }
+.tour-nav button { padding: 6px 16px; }
+#tour-back:disabled { visibility: hidden; }
+#tour-next { background: #245ac1; color: white; border-color: transparent; }
+#tour-next:hover { background: #164899; }
+.tour-target { outline: 2px solid #5486dc; outline-offset: -1px; border-radius: 6px; }
+.mode.tour-target, #summary.tour-target, h3.tour-target { padding: 8px; }
+body.dark #tour { --accent: #a9cbff; background: #192537; border-color: #415d83; }
+body.dark .tour-track { background: #405067; }
+@media (max-width: 480px) {
+  #tour { padding: 10px 12px; }
+  #tour dl { display: block; }
+  #tour dl div { display: flex; justify-content: space-between; align-items: baseline; }
+  #tour dd { font-size: 15px; }
+}
 </style>
 </head>
 <body>
+<button type="button" id="tour-start" title="Alt+Shift+W" aria-keyshortcuts="Alt+Shift+W" aria-expanded="false" aria-controls="tour">How the list works <span aria-hidden="true">→</span></button>
+<aside id="tour" aria-labelledby="tour-heading" hidden>
+  <div class="tour-top"><span id="tour-count"></span><button type="button" id="tour-exit" title="Escape" aria-keyshortcuts="Escape">Exit tour</button></div>
+  <div class="tour-track"><div id="tour-progress"></div></div>
+  <h2 id="tour-heading" tabindex="-1" aria-describedby="tour-text"></h2>
+  <div id="tour-text"></div>
+  <div class="tour-nav">
+    <button type="button" id="tour-back" title="←" aria-keyshortcuts="ArrowLeft">Back</button>
+    <button type="button" id="tour-next" title="→" aria-keyshortcuts="ArrowRight">Next</button>
+  </div>
+</aside>
 <div class="summary" id="window-note"></div>
 <div id="controls"></div>
 <div class="summary" id="summary"></div>
@@ -3109,6 +3150,138 @@ function defaultSettings(data) {
   return JSON.parse(JSON.stringify(data.defaults));
 }
 
+// The tour reads the same grouped rows as the table, including its budget
+// boundary. All changes to the household and the ranking remain user actions.
+function tourExample(r) {
+  const { stop, cutoff } = limits(r);
+  const rows = listRows(r, [stop, cutoff]);
+  const row = rows[0];
+  const above = rows.filter(x => x.idx[0] < stop).length;
+  if (!row) return { above };
+  const sources = new Map();
+  for (const e of row.entries) for (const h of e.byHazard) {
+    if (h.id === 'ordinaryLife') continue;
+    sources.set(h.id, (sources.get(h.id) || 0) + h.value);
+  }
+  const [id, amount] = [...sources].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0] || [];
+  const hazard = id && r.hazards.find(h => h.id === id);
+  const time = row.entries.reduce((v, e) => v + e.costParts.setupTime + e.costParts.upkeepTime, 0);
+  return { row, above, hazard, amount, time };
+}
+
+function tourSteps(r) {
+  const { row, above, hazard, amount, time } = tourExample(r);
+  const name = row && esc(plainName(row.first));
+  const risk = hazard && esc(barName(hazard.id));
+  const description = row && row.first.items.map(x => ITEM[x.id].spec).filter(Boolean).join(' ');
+  const people = settings.people.length;
+  const mode = { impartial: 'Impartial', personal: 'Personal', combined: 'Combined' }[settings.mode];
+  const chance = hazard && colText(hazard.id, hazard.p);
+  const conditional = hazard && hazard.per === 'window' && hazard.p > 0 && hazard.p <= 1 && !isCount(hazard.id);
+  const numbers = (...pairs) => '<dl>' + pairs.map(([key, v]) => `<div><dt>${key}</dt><dd>${v}</dd></div>`).join('') + '</dl>';
+  const example = row ? `We’ll follow the first entry on your <b>${mode}</b> list, <b>${name}</b>. The example updates if you change your answers.` :
+    'There are no more purchases to rank with these settings. You can still follow how the model makes its decisions.';
+  const valueText = {
+    impartial: 'How much would you have to donate to do as much good as an extra hour of work? That amount is the value of the hour. If losing $1,000 would cut your giving by $100, enter 10% for the share of losses that reduces giving. Preparation still costs its full amount.',
+    personal: 'A quality-adjusted life year (QALY) is one year in full health or two years at half that quality. Set what you would pay for one such year. The model also counts all money saved and charges for your time.',
+    combined: 'Combined uses work values from Impartial and health and leisure values from Personal. A dollar kept and a dollar donated carry equal weight. Financial savings count once. Time spent preparing comes partly from work and partly from leisure.',
+  }[settings.mode];
+  return [
+    ['#controls > .panels', 'Start with your household',
+      `<p>Which preparations would help enough to justify their cost? The model compares the same household with and without each preparation over the two years before superintelligence is assumed to arrive.</p>
+       <p>Your household has <b>${people} ${people === 1 ? 'person' : 'people'}</b>. One stove can serve everyone, but each person needs their own mask. The budget limits what you can pay upfront.</p><p>${example}</p>`],
+    ['#controls > .chart', 'How likely is the danger?',
+      `<p>Each column describes a possible cause of harm. The estimates are uncertain. Drag a column or type a percentage to use your own estimate. The slider moves several risks tied to AI together.</p>
+       <p>${hazard ? `Of the risks shown here, <b>${risk}</b> accounts for the largest part of the benefit of <b>${name}</b>. The chart shows <b>${chance}</b> ${isCount(hazard.id) ? 'expected incidents' : 'as the chance of at least one occurrence'} over the whole period.` : 'A chance of 10% means the event happens in about one out of ten possible futures.'}</p>`],
+    ['#cause-panel', 'What happens if it occurs?',
+      `<p>One event can cause several problems. A pandemic can make someone ill and interrupt supplies. A mask can reduce illness even if it does nothing to restock the shops.</p>
+       ${description ? `<p><b>${name}</b> — ${esc(description)}</p>` : ''}
+       <p>Open <b>What each cause does</b> below. Ask which consequences this preparation could reduce. The model credits only the harm it prevents.</p>`],
+    ['.mode', 'Choose what you want to protect',
+      `<p><b>Impartial</b> asks whether preparing does more good than donating or supporting another programme. It values work and giving preserved.</p>
+       <p><b>Personal</b> counts your household’s health, life and money. <b>Combined</b> brings both perspectives together and counts each expense once.</p>
+       <p>Try another tab below. The household and risks stay the same, but your example may change.</p>`],
+    [combinedMode() ? '.mode' : '.worth', `How ${mode} puts a price on harm`,
+      `<p>${valueText}</p><p>The model separates what you lose before superintelligence from the value of being alive afterwards. Your chance of existential catastrophe reduces that later value. For example, a 20% chance leaves 80% of it.</p>`],
+    ['#loss-title', 'From possible harm to expected loss',
+      `<p>The chart estimates losses without preparations, averaging across futures where a disaster happens and those where it doesn’t. It leaves financial losses to the item calculations.</p>
+       ${conditional ? `<p>Apply the same idea to <b>${name}</b>. For <b>${risk}</b>, multiply the chance by the average harm avoided if it happens.</p>${numbers(['Chance', Number((100 * hazard.p).toPrecision(6)) + '%'], ['Benefit if it happens', toCent(amount / hazard.p)], ['Expected benefit', toCent(amount)])}<p>These dollars include the value of ${combinedMode() ? "work and health" : forSelf() ? "health and life" : "work"} preserved. The calculation uses unrounded figures and adds benefits across causes.</p>` :
+       '<p>For example, a 10% chance of avoiding a $500 loss gives an expected benefit of $50. That is an average, not a promised payout.</p>'}`],
+    ['#output', 'Is the preparation worth its cost?',
+      row ? `<p>Look for <b>${name}</b> in row 1. It takes <b>${whole(row.upfrontUsd)}</b> upfront. Total cost includes <b>${toCent(row.costUsd - time)}</b> of extra spending over the period and <b>${toCent(time)}</b> for time spent preparing.</p>
+       ${numbers(['Expected benefit', money(row.valueUsd)], ['Total cost', money(row.costUsd)], ['Benefit ÷ cost', ratioText(row.ratio)])}
+       <p>${row.costUsd > 0 ? 'The list ranks items by benefit per dollar of cost. A ratio above 1 means the expected benefit exceeds the cost.' : 'With no extra cost, any positive benefit is worthwhile.'} Click the item name to see the breakdown. The coloured bar shows where the benefit comes from, not the chance of each disaster.</p>` :
+       '<p>The list compares expected benefit with total cost. A ratio above 1 means the benefit exceeds the cost. Tick only what you have so the model can rank what remains.</p>'],
+    ['#summary', 'Decide where to stop',
+      `<p>After each choice the model asks what the next item adds. If a battery already keeps your laptop running, another battery may add little. Tick <b>Have</b> beside anything you own to update the order.</p>
+       <p><b>${above} ${above === 1 ? 'entry clears' : 'entries clear'} both tests</b> on your ${mode} list. Expected benefit must exceed total cost and cumulative upfront spending must fit your budget. ${settings.budget === undefined ? 'You haven’t set a spending limit.' : `Your upfront limit is ${whole(settings.budget)}.`}</p>
+       <p>Try changing an uncertain estimate and see which purchases still qualify. You can copy the list or save a link with your settings below.</p>`],
+  ];
+}
+
+// Move the explanation next to its subject so it also works in the full-height
+// iframe on the note. Reattach after a controls redraw without taking focus.
+function makeWalkthrough() {
+  const card = $('tour'), start = $('tour-start'), back = $('tour-back'), next = $('tour-next');
+  let step = -1, target;
+  function close(finished) {
+    step = -1;
+    target?.classList.remove('tour-target');
+    card.hidden = true;
+    start.setAttribute('aria-expanded', 'false');
+    fit();
+    const destination = finished ? $('summary') : start;
+    destination.tabIndex = finished ? -1 : 0;
+    destination.focus({ preventScroll: true });
+    destination.scrollIntoView({ block: 'start' });
+  }
+  function place(move = false) {
+    if (step < 0 || !result) return;
+    const steps = tourSteps(result);
+    if (step >= steps.length) { close(true); return; }
+    const [selector, title, text] = steps[step];
+    const subject = document.querySelector(selector);
+    const anchor = selector === '.worth' ? subject.parentElement : subject;
+    target?.classList.remove('tour-target');
+    target = anchor;
+    target.classList.add('tour-target');
+    if (card.nextElementSibling !== anchor) anchor.before(card);
+    card.hidden = false;
+    start.setAttribute('aria-expanded', 'true');
+    $('tour-count').textContent = `Step ${step + 1} of ${steps.length}`;
+    $('tour-progress').style.width = (100 * (step + 1) / steps.length) + '%';
+    $('tour-heading').textContent = title;
+    $('tour-text').innerHTML = text;
+    back.disabled = step === 0;
+    next.textContent = step === steps.length - 1 ? 'Finish' : 'Next';
+    fit();
+    if (move) {
+      $('tour-heading').focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'start' });
+    }
+  }
+  function go(n) {
+    if (!result) return;
+    step = Math.max(0, n);
+    place(true);
+  }
+  start.addEventListener('click', () => go(0));
+  back.addEventListener('click', () => go(step - 1));
+  next.addEventListener('click', () => go(step + 1));
+  $('tour-exit').addEventListener('click', () => close(false));
+  document.addEventListener('keydown', ev => {
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey) return;
+    if (ev.altKey && ev.shiftKey && ev.code === 'KeyW') { ev.preventDefault(); go(0); return; }
+    if (step < 0 || ev.altKey || ev.shiftKey) return;
+    if (ev.key === 'Escape') close(false);
+    else if (card.contains(ev.target) && ['ArrowRight', 'ArrowLeft'].includes(ev.key)) {
+      ev.preventDefault();
+      go(step + (ev.key === 'ArrowRight' ? 1 : -1));
+    }
+  });
+  return { get active() { return step >= 0; }, place };
+}
+
 // The page. Assumes the engine (rank, losses, defaultSettings) and DATA
 // are in scope: tools/build-page.mjs puts them in the same script.
 
@@ -3475,6 +3648,7 @@ function controls() {
     <div class="summary" id="survive-total"></div>
     <div class="losses" id="survive"></div>
   </div>`;
+  if (tour.active) tour.place();
 }
 
 // What the research says each form of a cause does to a household that has
@@ -4151,6 +4325,7 @@ function render() {
     html += `<div class="more"><button type="button" id="show-all">${showAll ? `Show the first ${SHORT_LIST}` : `Show all ${rows.length} entries`}</button>${!showAll && nAbove > SHORT_LIST ? ` <span class="meta">${nAbove - SHORT_LIST} more above the line.</span>` : ''}</div>`;
   }
   $('output').innerHTML = html;
+  if (tour.active) tour.place();
   fit();
 }
 
@@ -4550,6 +4725,7 @@ try {
 window.addEventListener('resize', fit);
 
 function noteWindow() { if ($('window-note')) $('window-note').textContent = windowText(); }
+const tour = makeWalkthrough();
 noteWindow();
 controls();
 compute();
