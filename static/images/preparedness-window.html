@@ -420,13 +420,11 @@ body.dark .people .meta, body.dark .combined-values .meta { color: #adb7c4; }
 .tour-top { gap: 8px 14px; flex-wrap: wrap; }
 #tour-jump { max-width: min(100%, 310px); min-width: 0; color: inherit; }
 #tour-exit { margin-left: auto; }
-#tour-resume { padding: 7px 12px; margin: 4px; }
 @media (max-width: 640px) { #tour-jump { order: 3; width: 100%; max-width: none; } }
 </style>
 </head>
 <body>
 <button type="button" id="tour-start" title="Alt+Shift+W" aria-keyshortcuts="Alt+Shift+W" aria-expanded="false" aria-controls="tour">Take the tour <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></button>
-<button type="button" id="tour-resume" hidden title="Alt+Shift+R" aria-keyshortcuts="Alt+Shift+R" aria-controls="tour">Resume tour</button>
 <aside id="tour" aria-labelledby="tour-heading" hidden>
   <div class="tour-top"><span id="tour-count"></span><select id="tour-jump" aria-label="Jump to a tour step" aria-keyshortcuts="Alt+Shift+J" title="Jump to a step · Alt+Shift+J"></select><button type="button" id="tour-exit" title="Escape" aria-keyshortcuts="Escape">Exit tour</button></div>
   <div class="tour-track"><div id="tour-progress"></div></div>
@@ -3439,8 +3437,8 @@ function tourSteps(r) {
     ...section('Approaches', [
     ['.mode', 'Three ways to compare preparations',
       `<p>So far we’ve looked at what could go wrong and how likely it is. Now we need to decide which benefits of preparing to count. Suppose you’re considering a backup battery in case the power goes out. Here are three ways to value what it protects.</p>
-       <p><b>Impartial.</b> How much good could you keep doing for others? The focus is on your <b>productivity</b> as an altruist. The battery could keep your laptop running so you can finish a project that helps others. This approach also counts any donations you’d otherwise have to cut to cover emergency expenses.</p>
-       <p><b>Personal.</b> How much better off would you and the people you live with be? The focus is on your household’s <b>welfare</b>. The same battery could keep medicine cold, protect your health and spare you the expense of a hotel stay.</p>
+       <p><b>Impartial.</b> How much good could you keep doing for others? The focus is on your <b>productivity as an altruist</b>. The battery could keep your laptop running so you can finish a project that helps others. This approach also counts any donations you’d otherwise have to cut to cover emergency expenses.</p>
+       <p><b>Personal.</b> How much better off would you and the people you live with be? The focus is on your <b>household’s welfare</b>. The same battery could keep medicine cold, protect your health and spare you the expense of replacing it.</p>
        <p><b>Combined.</b> How much do you care about helping others relative to protecting your own welfare? The battery can help you do both. Combined uses what you’d pay for health and time in Personal and what an hour of work achieves in Impartial. You can adjust how much that impact matters to you.</p>
        <p>We’ll walk through all three tabs, then return to your chosen list.</p>`],
     ]),
@@ -3475,18 +3473,14 @@ function tourSteps(r) {
 // iframe on the note. Reattach after a controls redraw without taking focus.
 function makeWalkthrough() {
   const card = $('tour'), start = $('tour-start'), back = $('tour-back'), next = $('tour-next');
-  const jump = $('tour-jump'), resume = $('tour-resume'), bookmark = STORE + '-tour';
+  const jump = $('tour-jump'), bookmark = STORE + '-tour';
   let step = -1, targets = [], preferred, expanded, detailRow, switching = false;
   let saved = 0, requested;
   try { saved = Number(localStorage.getItem(bookmark)); } catch { /* No persistent storage. */ }
   function remember(n) {
     saved = n;
-    resume.hidden = !n;
-    resume.textContent = `Resume at step ${n + 1}`;
     try { localStorage.setItem(bookmark, String(n)); } catch { /* Resume in this visit only. */ }
   }
-  resume.hidden = !(saved > 0);
-  resume.textContent = `Resume at step ${saved + 1}`;
 
   // Switching tabs for the tour is temporary. It mustn't write a new
   // preference or discard a reader's shared settings URL.
@@ -3553,7 +3547,7 @@ function makeWalkthrough() {
     restoreCauses();
     card.hidden = true;
     // Park the card outside the controls before restoring the original tab.
-    resume.after(card);
+    start.after(card);
     preview(preferred);
     start.setAttribute('aria-expanded', 'false');
     fit();
@@ -3646,14 +3640,17 @@ function makeWalkthrough() {
       start.firstChild.textContent = 'Starting tour… ';
       return;
     }
-    if (step < 0) preferred = settings.mode;
     const steps = tourSteps(result);
+    if (step < 0) {
+      preferred = settings.mode;
+      // Bookmarks from an older tour may no longer identify a step.
+      if (!Number.isInteger(n) || n < 0 || n >= steps.length) n = 0;
+    }
     if (n >= steps.length) { close(true); return; }
     step = Math.max(0, n);
     restoreCauses();
     preview(steps[step][4] || preferred);
     remember(step);
-    resume.hidden = true;
     place(true);
   }
   $('controls').addEventListener('input', ev => {
@@ -3664,8 +3661,7 @@ function makeWalkthrough() {
       fit();
     }
   });
-  start.addEventListener('click', () => go(0));
-  resume.addEventListener('click', () => go(saved));
+  start.addEventListener('click', () => go(saved));
   jump.addEventListener('change', ev => {
     ev.stopPropagation();
     go(Number(jump.value));
@@ -3675,9 +3671,8 @@ function makeWalkthrough() {
   $('tour-exit').addEventListener('click', () => close(false));
   document.addEventListener('keydown', ev => {
     if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey) return;
-    if (ev.altKey && ev.shiftKey && ev.code === 'KeyW') { ev.preventDefault(); go(0); return; }
-    if (ev.altKey && ev.shiftKey && ev.code === 'KeyR' && !resume.hidden) { ev.preventDefault(); go(saved); return; }
-    if (ev.altKey && ev.shiftKey && ev.code === 'KeyJ') { ev.preventDefault(); if (step < 0) go(0); jump.focus(); return; }
+    if (ev.altKey && ev.shiftKey && ev.code === 'KeyW') { ev.preventDefault(); go(saved); return; }
+    if (ev.altKey && ev.shiftKey && ev.code === 'KeyJ') { ev.preventDefault(); if (step < 0) go(saved); jump.focus(); return; }
     if (ev.target === jump && ev.key !== 'Escape') return;
     if (step < 0 || ev.altKey || ev.shiftKey) return;
     if (ev.key === 'Escape') close(false);
@@ -3851,13 +3846,13 @@ const HOME_TEXT = 'an apartment in a city in the United States, with air conditi
 const ITEM = Object.fromEntries(DATA.items.map((it) => [it.id, it]));
 const HAZARD_LABEL = (id) => (id === 'ordinaryLife' ? 'Ordinary life' : DATA.hazards[id] && DATA.hazards[id].label) || id;
 
-// The fixed window the list is valued over (research/taxonomy/PLAN.md): the
-// two years before superintelligence. Every benefit and
-// cost the engine returns is a total over it.
+// Shared by the calculator and the copied or downloaded list.
 const WINDOW = DATA.window || null;
-const windowText = () => (WINDOW
-  ? `This list values what happens between the start of ${WINDOW.startYear} and superintelligence, taken to arrive at the end of ${WINDOW.startYear + Math.max(...WINDOW.horizons) - 1}. Nothing after that is counted, except what surviving it is worth, which each list lets you set for each member. Every cost and benefit below is a total over that window, not a yearly figure.`
-  : '');
+const windowText = () => {
+  if (!WINDOW) return '';
+  const end = WINDOW.startYear + Math.max(...WINDOW.horizons) - 1;
+  return `The ranking shows total costs and expected benefits for ${WINDOW.startYear}–${end}. The model assumes superintelligence arrives at the end of ${end}. If a preparation saves a life during this period, the model can also count what comes afterwards. Set each person’s future contributions in Impartial and their future well-being in Personal. Combined uses both estimates.`;
+};
 
 // The engine holds a hazard's figure as a yearly probability, or, for a form
 // of a cause researched for the window, as the household's chance over two
@@ -3914,14 +3909,14 @@ const HELP = {
   'p.infant': 'Under about one year old, so needs formula or other infant food that the household\'s ordinary food can\'t replace.',
   'p.survivalYears': 'How much good could this person do after superintelligence arrives, assuming there is no existential catastrophe? Express the total in years of their work today. A year is their annual hours multiplied by the value of an hour. For someone who does no work now, the model uses full-time hours. Leave blank to count only work before superintelligence.',
   'p.survivalQalys': 'What being alive after superintelligence arrives is worth to this person, if there is no existential catastrophe, in years of life in full health today (QALYs): the present value of everything that comes after. Life then may be far longer and better than now, or not, and nobody knows: put your own figure. A death before then costs this, as well as the time left until then. Left empty, it is the years of an ordinary life from then on at their age, with later years counted for less (3% a year): about 26 for a child under 15, 20 from 15 to 59, 10 from 60 to 74 and 5 from 75 on.',
-  'p.hoursPerYear': 'How many hours this member works in a year. With the hour value it sets what a lost day, or a death, costs. Enter 0 for a member who does not work: they then count only through the working days the others lose when they are ill, in need or die. If you leave the box empty, the list uses 1,800 hours, or 0 for a member under 15.',
+  'p.hoursPerYear': 'Enter the annual hours spent on the work you valued. Zero means no current work. Other household members might still miss work to provide care. You can value future contributions separately. The default is 1,800 hours or zero for a child under 15.',
   'add-person': 'Add another member. Shared items (water, food, a stove) are bought once for the household; personal items (respirators, vaccinations, a go-bag) become one entry per member.',
-  'mode.impartial': 'Would preparing do more good than donating the same money or spending it on another programme? Individuals and organisations can compare the full cost of preparing with the value of the work and giving it protects.',
-  'mode.combined': 'Combined uses your work settings from Impartial and your health and time values from Personal. It counts each dollar spent or saved once. Edit the original estimates in those tabs.',
+  'mode.impartial': 'How much good could you keep doing for others? Impartial focuses on your productivity as an altruist. It compares the cost of preparing with the value of the work and donations you could preserve.',
+  'mode.combined': 'Combined weighs the social impact of your work alongside your household’s welfare. It uses your work settings from Impartial and your health and time values from Personal. Each dollar spent or saved counts once.',
   annualSpending: 'Usual yearly spending by everyone in your household, excluding taxes, donations and savings. This suggests prices for health and time in Personal and Combined. Your own prices take priority. Alt+Shift+S.',
   impactWeight: 'How much would you give up to preserve the impact of your work, as a percentage of the donation that would do as much good? This changes Combined alone. Alt+Shift+I.',
-  'mode.personal': 'The personal list is for you and the people you live with. The question is what each item is worth to you. Deaths, illness and hardship are counted in years of life in full health, at what you would pay for one, and the money a disaster would cost you counts as money. Work is not counted.',
-  'p.qalyUsd': 'What you would pay for one more year of this person\'s life in full health, or for two more years at half that quality: a quality-adjusted life year, or QALY. Everything of theirs but money is counted in it. A death costs the time left before superintelligence, at the quality of life usual at their age, and what surviving it is worth to them, which you set in the next box. Illness, injury and days without power, water and the like cost a part of the year they fall in. The starting figure is the one the US government uses to weigh health rules: $726,000 in 2025 dollars (Department of Health and Human Services, 2026).',
+  'mode.personal': 'How much better off would you and the people you live with be? Personal focuses on your household’s welfare. It counts the financial losses you avoid and what you’d pay to prevent illness, hardship and premature death.',
+  'p.qalyUsd': 'What would you pay for one more year of this person’s life in full health? The starting price of $751,000 uses the US Department of Health and Human Services estimate of $726,000 in 2025 dollars, adjusted to 2027 dollars. Entering household spending adjusts the suggestion further.',
   ownHourUsd: 'What would you pay to save an hour of preparation time? Consider when you would prepare and what you would give up. Personal and Combined use this price for every hour.',
   prepWorkShare: 'Of the hours you would spend buying, setting up and maintaining things, the share you would otherwise have spent working. Only that share is counted as a cost; the rest comes out of your free time, which this list does not value. The default is 50%.',
   ordinaryLife: 'Some items are also useful when nothing goes wrong: an air purifier, good sleep away from home, fewer days of ordinary flu. If you tick this, the working time an item gains you in ordinary life before the window ends is added to its benefit, the small chance of preventing a house fire or an accident included; nothing it does after that counts. If not, only what it does in a disaster or against crime with AI counts.',
@@ -3947,7 +3942,7 @@ const COLUMN_HELP = {
   upfront: 'What it costs to buy, in US dollars at local prices. For a ladder (a larger stock), the cost of this step over the last.',
   cost: 'What it costs you over the window beyond what you would have spent anyway, and the part of the time it takes that would otherwise be work, at your hour value. Food you would eat anyway costs only waste and storage. An item you would not have bought costs its full price, less what you would really get back.',
   benefit: 'What it is expected to save over the window, in US dollars: the hours of work it keeps, at each member\'s hour value; the value of surviving past superintelligence, if you enter one, for the deaths it prevents; and whatever else you choose to count under Values. Each event is weighted by how likely it is. It is what the item adds once everything above it in the list is in place.',
-  ratio: 'The benefit divided by the total cost. Above 1, it pays.',
+  ratio: 'Expected benefit per dollar of total cost. A ratio of 1 means breaking even. You can choose to stop at a higher ratio.',
   who: 'Household: one for everyone who lives here. A name: that member\'s own, since each person needs one (a respirator, a vaccination). Everyone: one each for every member.',
   for: 'What share of its benefit comes from each risk. Point at a segment to see which risk it is and its share; click a bar for all of them. If you count usefulness in ordinary life, a second bar shows it to the same scale: the longer of the two fills the column.',
 };
