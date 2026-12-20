@@ -4514,7 +4514,7 @@ function sourceBar(parts, entries) {
 // are shown as one row, for the members they cover. Rows never straddle the
 // budget line or the line where benefit falls below cost.
 const prepHours = entries => entries.reduce((sum, e) => sum + e.setupHours + e.costParts.upkeepHours, 0);
-const prepTimeText = h => h === 0 ? 'No' : h < 1 ? (h < 1/60 ? 'Under 1 min' : Math.round(h * 60) + ' min') : timeText(h);
+const prepTimeText = h => h === 0 ? '0 min' : h < 1 ? (h < 1/60 ? 'Under 1 min' : Math.round(h * 60) + ' min') : timeText(h);
 const timeText = h => h > 0 && h < 0.05 ? '<0.05 h' : Number(h.toFixed(1)) + ' h';
 
 function combinedSources(entries) {
@@ -4782,7 +4782,7 @@ function render() {
   const line = (row, cls, box, n, mix) => {
     const e = row.first;
     const who = several ? `<td class="who">${esc(whoText(row.who))}</td>` : '';
-    return `<tr class="entry${cls}" data-key="${esc(row.key)}"><td class="cb">${box}</td><td class="r">${n}</td><td class="name" data-toggle="${esc(row.key)}">${entryName(e)}<div class="sub">${esc(ITEM[e.items[0].id].group || '')}</div></td>${who}<td class="r">${whole(row.upfrontUsd)}</td><td class="r">${money(row.costUsd)}${n ? `<div class="sub" title="Time to prepare this entry">${prepTimeText(prepHours(row.entries))} prep</div>` : ''}</td><td class="r">${money(row.valueUsd)}</td><td class="r">${ratioText(row.ratio)}</td><td class="for">${sourceBar(mix, row.entries)}</td></tr>`
+    return `<tr class="entry${cls}" data-key="${esc(row.key)}"><td class="cb">${box}</td><td class="r">${n}</td><td class="name" data-toggle="${esc(row.key)}">${entryName(e)}<div class="sub">${esc(ITEM[e.items[0].id].group || '')}</div></td>${who}<td class="r">${whole(row.upfrontUsd)}</td><td class="r">${money(row.costUsd)}${n ? `<div class="sub" title="Time to prepare this entry">${prepTimeText(prepHours(row.entries))}</div>` : ''}</td><td class="r">${money(row.valueUsd)}</td><td class="r">${ratioText(row.ratio)}</td><td class="for">${sourceBar(mix, row.entries)}</td></tr>`
       + (open[row.key] ? `<tr class="detail"><td colspan="2"></td><td colspan="${cols - 2}">${detail(e, row.entries)}</td></tr>` : '');
   };
   // What the household has stays in the list, where its own ratio puts it:
