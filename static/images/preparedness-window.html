@@ -151,6 +151,66 @@ body.dark td.who { color: #999; }
 .cause-table td, .cause-table th { text-align: left; vertical-align: top; padding: 4px 10px 4px 0; }
 .cause-table th { font-weight: 600; font-size: 12px; }
 .cause-table td:first-child { width: 24%; }
+/* Public cause profiles. Keep the probability of the event in the heading
+   and the probabilities conditional on that event in the table. */
+#causes { --rule: #e2e6eb; --muted: #586575; --wash: #f5f7fa; --rail: #edf0f3; container-type: inline-size; }
+body.dark #causes { --rule: #38404a; --muted: #b1bcc9; --wash: #222932; --rail: #333d48; }
+.cause-index { display: flex; justify-content: space-between; padding: 8px 30px 6px 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+#causes .cause-report { border-top: 1px solid var(--rule); margin: 0; }
+#causes .cause-report > summary {
+  display: grid; align-items: center; grid-template-columns: 10px minmax(0, 1fr) auto 10px;
+  gap: 12px; margin: 0; padding: 13px 8px; text-transform: none; letter-spacing: normal;
+  font-size: 15px; font-weight: 600; color: inherit; list-style: none;
+}
+.cause-report > summary::-webkit-details-marker { display: none; }
+.cause-report > summary::after { content: ''; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-1px,-1px); }
+.cause-report[open] > summary::after { transform: rotate(225deg) translate(-1px,-1px); }
+.cause-report > summary:hover, #causes .outcomes tbody tr:hover { background: var(--wash); }
+.cause-report > summary b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.cause-dot { width: 10px; height: 10px; border-radius: 3px; }
+.cause-content { padding: 0 8px 22px 30px; }
+#causes .cause-def, #causes .cause-key { color: var(--muted); max-width: 86ch; line-height: 1.5; margin: 0; }
+.cause-facts { display: grid; grid-template-columns: 1.2fr 1fr 1.1fr; margin: 15px 0 20px; border-radius: 6px; padding: 14px 0; background: var(--wash); }
+.cause-facts > div { padding: 0 16px; display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 3px; }
+.cause-facts > div + div { border-left: 1px solid var(--rule); }
+.cause-facts span { font-size: 12px; font-weight: 550; }
+.cause-facts strong { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cause-facts small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.cause-content h4 { font-size: 14px; margin-bottom: 3px; }
+#causes .cause-key { font-size: 12px; max-width: none; margin-bottom: 10px; }
+#causes .outcomes { table-layout: fixed; }
+#causes .outcomes :is(td,th) {
+  border-bottom: 1px solid var(--rule); vertical-align: middle; text-align: right;
+  padding: 6px 9px; color: inherit; font-size: 13px; line-height: 1.35;
+}
+#causes .outcomes th { text-align: left; font-weight: 400; letter-spacing: normal; text-transform: none; }
+#causes .outcomes thead th { color: var(--muted); background: var(--wash); font-size: 12px; font-weight: 600; text-align: right; }
+#causes .outcomes th:first-child { width: 36%; text-align: left; }
+#causes .outcomes thead th:nth-child(2) { width: 34%; }
+.cause-share { display: flex; align-items: center; justify-content: flex-end; }
+.cause-track { width: calc(100% - 55px); height: 7px; border-radius: 2px; margin-right: auto; background: var(--rail); }
+.cause-track i { display: block; height: 100%; min-width: 1px; border-radius: inherit; }
+.cause-track i[hidden] { display: none; }
+@container (max-width: 760px) {
+  .cause-content { padding: 0 0 16px; }
+  .cause-facts > div { padding: 0 10px; }
+  #causes .outcomes thead th:nth-child(2) { width: 28%; }
+}
+@container (max-width: 560px) {
+  #causes .cause-report > summary { font-size: 14px; gap: 8px; padding: 12px 3px; }
+  .cause-index { padding: 6px 20px 6px 3px; }
+  .cause-facts { grid-template-columns: 1fr 1fr; padding: 10px 0; gap: 4px 0; margin: 12px 0 16px; }
+  .cause-facts > div:first-child { display: block; grid-row: span 1; grid-column: 1 / -1; border-bottom: 1px solid var(--rule); padding-bottom: 8px; }
+  .cause-facts > div:first-child strong { display: block; }
+  .cause-facts > div:nth-child(2) { border: none; }
+  .cause-facts strong { font-size: 17px; }
+  #causes .outcomes :is(td,th) { font-size: 12px; padding: 7px 3px; }
+  #causes .outcomes thead th { font-size: 11px; }
+  #causes .outcomes th:first-child { width: 40%; overflow-wrap: anywhere; }
+  #causes .outcomes thead th:nth-child(2) { width: 20%; }
+  .cause-share { flex-direction: column-reverse; align-items: flex-end; gap: 3px; }
+  .cause-track { width: 100%; height: 4px; }
+}
 /* The risks in the bars, the legend and the tooltip. */
 .r-pandemicSevere { background: #00806a; }
 .r-pandemicModerate { background: #6fdcc3; }
@@ -3192,26 +3252,52 @@ function tourHorizon(now = new Date()) {
   return `The model assumes superintelligence arrives at the end of ${end - 1}. ${timing} The figures cover all of ${WINDOW.startYear}–${end - 1}.`;
 }
 
+// While the reader types, use the highlighted inputs without committing
+// the form or starting another ranking. A blank field uses its placeholder.
+function workWeekExample(inputs = []) {
+  const schedules = new Map();
+  settings.people.forEach((person, i) => {
+    const typed = inputs[i]?.value;
+    const hours = typed === undefined ? person.hoursPerYear ?? defaultWorkHours(person)
+      : typed === '' ? defaultWorkHours(person) : Math.max(0, Number(typed));
+    if (!schedules.has(hours)) schedules.set(hours, []);
+    schedules.get(hours).push(esc(personName(person, i)));
+  });
+  return [...schedules].map(([hours, names]) => {
+    const who = schedules.size > 1 ? `<b>${names.join(', ')}</b> · ` : '';
+    const week = hours * 7 / 365;
+    const amount = week < 1 ? 'less than an hour' : `about ${Math.round(week)} ${Math.round(week) === 1 ? 'hour' : 'hours'}`;
+    return hours === 0 ? `${who}At zero hours, the model counts no work lost for this person.`
+      : `${who}At ${hours.toLocaleString('en-US')} ${hours === 1 ? 'hour' : 'hours'} a year, a week of illness would cost ${amount} of work on average.`;
+  }).join('<br>');
+}
+
 // The three perspectives share one household. Only walk through inputs the
 // reader can actually see on the selected tab.
 function valueSteps(mode) {
+  const end = WINDOW.startYear + Math.max(...WINDOW.horizons) - 1;
   const field = (key, heading, text) => [`[data-f="${key}"]`, heading, `<p>${text}</p>`];
   if (mode === 'impartial') return [
     field('hourValue', 'What is an hour of work worth?', 'How much would you have to donate to an effective cause to do as much good as one extra hour of this person’s work? If the answer is $100, protecting three hours of work is worth $300. Their hourly wage can be quite different.'),
-    field('hoursPerYear', 'How much work is at stake?', 'Use the hours this person spends doing that work in a typical year. At 1,825 hours a year, a week of illness costs about 35 hours of work. Include unpaid work if you counted its impact in the previous step.'),
-    field('survivalYears', 'What could this person contribute afterwards?', 'The model already counts work lost between a death and the end of the period. This field covers only what comes afterwards. If the good this person could do then is worth three years of their work today, enter 3. Zero leaves that future contribution out.'),
+    field('hoursPerYear', 'How much work is at stake?', `Count the hours you spend each year on the work you just valued. For example, if you estimated the value of an hour of volunteering, use your annual volunteering hours here.</p><p id="tour-week">${workWeekExample()}`),
+    field('survivalYears', `How much good could this person do after ${end}?`,
+      `Suppose a preparation saves someone’s life on 1 July ${end}. The model uses their hours and the value of their work to estimate how much good they could do in the remaining six months of ${end}.</p>
+       <p>This field asks about <b>the years after superintelligence arrives</b>. If you think all the good they could do then would equal three years of their work today, enter <b>3</b>. Enter <b>0</b> to count only their work through ${end}.`),
     ['#ordinaryLife', 'Does it help on ordinary days?', '<p>An air purifier might prevent a missed day of work even without a disaster. This option adds the value of those extra working hours during the model period. It leaves the purchase cost unchanged.</p>'],
-    ['#prepWorkShare', 'Which hours would preparing replace?', '<p>Suppose preparing takes two hours. If one would have gone to work and the other to leisure, the work share is 50%. Impartial charges for one hour of lost work. Combined also counts the hour of leisure.</p>'],
-    ['#givingLossShare', 'Would a financial loss reduce your giving?', '<p>Imagine losing $1,000 in a disaster. If you would eventually give $100 less to good causes, the share is 10%. If your donations would stay the same, it’s 0%, even if you normally donate 10% of your income.</p><p>This percentage applies to losses prevented. The full price of preparing still competes with other ways of doing good.</p>'],
+    ['#prepWorkShare', 'Which hours would preparing replace?', '<p>Suppose setting up a backup battery takes two hours. You would have spent one hour working and the other relaxing. In that case, enter <b>50%</b>. Only the hour of work you give up counts toward the cost of preparing.</p>'],
+    ['#givingLossShare', 'Would a financial loss reduce your giving?', '<p>Imagine losing $1,000 in a disaster. If that would leave you with $100 less to donate, enter <b>10%</b>. Preventing the loss would let you donate that $100.</p><p>Now suppose you could spend $60 to prevent that loss for certain. You could have donated the entire $60 instead. So you give up $60 in donations today to protect $100 in future donations, a net gain of <b>$40</b>.</p>'],
   ];
   if (mode === 'personal') return [
     field('qalyUsd', 'How much do you value a year in full health?', 'A quality-adjusted life year, or QALY, means one year in full health or two years at half that quality. The model uses what you would pay for one such year to value smaller losses too, such as a week of illness.'),
-    field('survivalQalys', 'What is surviving beyond the period worth?', 'A death costs the healthy time a person would have had before the end of the period. This separate field values their life afterwards. Entering 10 means that future life is worth ten years in full health today.'),
-    ['#ownHourUsd', 'What is your own time worth?', '<p>How much would you pay to save an hour of your time? At $20 per hour, a two-hour errand adds $40 to the cost of preparing. Personal uses this rate for all preparation time. Combined uses it for leisure only.</p>'],
+    field('survivalQalys', `What would life after ${end} be worth to this person?`,
+      `Suppose a preparation saves someone’s life on 1 July ${end}. The model counts the extra six months of life through December, adjusted for health.</p>
+       <p>Now consider their entire life after superintelligence arrives. If that would be worth ten years in full health today, enter <b>10</b>.`),
+    ['#ownHourUsd', 'What is your own time worth?', '<p>How much would you pay to save an hour of your time? At $20 per hour, a two-hour errand adds $40 to the cost of preparing. Use the same rate for every hour you spend preparing, whatever you would have done instead.</p>'],
   ];
   return [
     ['.mode', 'When two benefits justify one purchase', '<p>Suppose an item costs $100 and takes no time to buy. It protects $60 worth of your health and lets you do as much good as a $70 donation. Neither reason alone justifies the price. Together they give a benefit of <b>$130</b> for a cost of <b>$100</b>.</p>'],
-    ['.mode', 'Where Combined gets its figures', '<p>Combined uses the work values from Impartial and the health and leisure values from Personal. If you spend an hour preparing instead of working, it uses the work rate. If you give up leisure, it uses the personal rate.</p><p>Saving $100 counts as $100 whether you would spend it on yourself or donate it. That’s why the share of losses that would reduce giving has no effect here.</p>'],
+    ['.mode', 'How does Combined value your time?', '<p>Suppose setting up the battery takes one hour away from work and one away from leisure. Impartial counts only the working hour. Personal values both hours at your own hourly rate.</p><p>Combined counts each hour at its own rate. If an hour of work is worth $100 and an hour of leisure is worth $20 to you, the two hours cost <b>$120</b> in total.</p>'],
+    ['.mode', 'How does Combined count money saved?', '<p>Suppose preparing prevents a $100 loss. If you would have cut your donations by $10 and your own spending by $90, Combined counts <b>$100</b> in savings. Any other split gives the same total because a dollar kept and a dollar donated carry equal weight.</p>'],
   ];
 }
 
@@ -3244,7 +3330,8 @@ function tourSteps(r) {
       `<p>The columns above tell you how often a disaster occurs. The tables below describe what happens <b>if it occurs</b>. A pandemic can make people ill and interrupt supplies. Each consequence has its own likelihood and duration.</p>
        <p>A mask might reduce illness while doing nothing to restock the shops. The model credits each preparation only for the harm it prevents.</p>`],
     ['.mode', 'Three ways to decide what’s worth buying',
-      `<p><b>Impartial.</b> Would preparing do more good than donating the same money or funding another programme? A backup battery might let you keep doing useful work. Preventing a financial loss might also let you keep donating. Individuals and organisations can both ask this question.</p>
+      `<p>So far we’ve looked at what could go wrong and how likely it is. Now we need to decide which benefits of preparing to count. Consider buying a backup battery in case the power goes out. How much would it be worth to you?</p>
+       <p><b>Impartial.</b> Would preparing do more good than donating the same money or funding another programme? The battery could let you keep working on a project that helps others. If it saves you money you would otherwise have to take from your donations, that counts too. Individuals and organisations can both ask this question.</p>
        <p><b>Personal.</b> What would you pay to protect yourself and the people you live with? The battery might keep medicine cold, prevent illness or spare you an expensive hotel stay. This list counts those benefits even if nobody misses work.</p>
        <p><b>Combined.</b> What if you care about both? This list adds the good you can do for others to the benefit to your household. It assumes an extra dollar for yourself matters as much to you as an extra dollar donated effectively. Each dollar spent or saved counts once.</p>
        <p>The next steps explain the <b>${mode}</b> tab. Choosing a different tab changes which settings the tour covers.</p>`],
@@ -3281,6 +3368,11 @@ function makeWalkthrough() {
   }
   function restoreCauses() {
     if (!expanded) return;
+    const preview = expanded.querySelector('[data-tour-cause]');
+    if (preview) {
+      preview.open = false;
+      preview.removeAttribute('data-tour-cause');
+    }
     expanded.open = !!settings.showCauses;
     expanded = null;
   }
@@ -3316,6 +3408,11 @@ function makeWalkthrough() {
     if (selector === '#cause-panel') {
       expanded = subject;
       expanded.open = true;
+      const first = expanded.querySelector('.cause-report');
+      if (first && !expanded.querySelector('.cause-report[open]')) {
+        first.setAttribute('data-tour-cause', '');
+        first.open = true;
+      }
     } else if (selector === '#output') {
       const first = subject.querySelector('tr.entry:not(.have)');
       if (first) {
@@ -3359,6 +3456,14 @@ function makeWalkthrough() {
     step = Math.max(0, n);
     place(true);
   }
+  $('controls').addEventListener('input', ev => {
+    if (step < 0 || ev.target.dataset.f !== 'hoursPerYear') return;
+    const week = card.querySelector('#tour-week');
+    if (week) {
+      week.innerHTML = workWeekExample(document.querySelectorAll('#controls [data-f="hoursPerYear"]'));
+      fit();
+    }
+  });
   start.addEventListener('click', () => go(0));
   back.addEventListener('click', () => go(step - 1));
   next.addEventListener('click', () => go(step + 1));
@@ -3577,7 +3682,7 @@ const HELP = {
   'p.onMedication': 'Takes a prescription drug every day. Adds a spare supply of it to the list, which matters when pharmacies close or supply chains break.',
   'p.powerDependent': 'Relies on a device that needs electricity, such as an oxygen concentrator or a CPAP machine. Adds a battery and a power plan for it.',
   'p.infant': 'Under about one year old, so needs formula or other infant food that the household\'s ordinary food can\'t replace.',
-  'p.survivalYears': 'How many years of this person\'s work today are worth as much to the world as their being alive after superintelligence arrives, if there is no existential catastrophe. A year is worth their hours of work a year times their $/hour; for a member who does not work, it is a year of full-time work. It is added to the work that their death would cost before then. Left empty, only that work counts.',
+  'p.survivalYears': 'How much good could this person do after superintelligence arrives, assuming there is no existential catastrophe? Express the total in years of their work today. A year is their annual hours multiplied by the value of an hour. For someone who does no work now, the model uses full-time hours. Leave blank to count only work before superintelligence.',
   'p.survivalQalys': 'What being alive after superintelligence arrives is worth to this person, if there is no existential catastrophe, in years of life in full health today (QALYs): the present value of everything that comes after. Life then may be far longer and better than now, or not, and nobody knows: put your own figure. A death before then costs this, as well as the time left until then. Left empty, it is the years of an ordinary life from then on at their age, with later years counted for less (3% a year): about 26 for a child under 15, 20 from 15 to 59, 10 from 60 to 74 and 5 from 75 on.',
   'p.hoursPerYear': 'How many hours this member works in a year. With the hour value it sets what a lost day, or a death, costs. Enter 0 for a member who does not work: they then count only through the working days the others lose when they are ill, in need or die. If you leave the box empty, the list uses 1,800 hours, or 0 for a member under 15.',
   'add-person': 'Add another member. Shared items (water, food, a stove) are bought once for the household; personal items (respirators, vaccinations, a go-bag) become one entry per member.',
@@ -3651,10 +3756,14 @@ function memberValueText(out, p = {}) {
 }
 
 const catastropheField = () => `<div class="field catastrophe"><label for="catastropheChance">Chance that superintelligence ends in an existential catastrophe (%)</label><input type="number" id="catastropheChance" min="0" max="100" step="1" value="${settings.catastropheChance ? Number((100 * settings.catastropheChance).toPrecision(4)) : ''}" placeholder="0"></div>`;
-const IMPARTIAL_MEMBERS_TEXT = 'Value each hour by the donation that would do as much good. If losing $1,000 would cut future giving by $100, enter 10% below. A death costs the hours left until then, and the value of surviving if you enter one, less the chance of an existential catastrophe; illness and days without something needed cost the work they stop.';
+const IMPARTIAL_MEMBERS_TEXT = 'Value each hour by the donation that would do as much good. If losing $1,000 would cut future giving by $100, enter 10% below. If a preparation saves a life, the model counts the work that person could do before superintelligence arrives. Use the survival field to include what they could contribute afterwards.';
 // The household, the shared by all lists (`people`, with `budget`, the field
 // for it); and, for the list shown, its values: what each member is worth and
 // the list's own settings (`worth`, with `fields`).
+function defaultWorkHours(p) {
+  return p.age === 'child' ? 0 : placeDefault('hoursPerYear') || 1800;
+}
+
 function peoplePanels(budget, fields) {
   const s = settings, worth = [];
   const rows = s.people.map((p, i) => {
@@ -3668,7 +3777,7 @@ function peoplePanels(budget, fields) {
       <div class="prow">
         <span class="who">${esc(personName(p, i))}</span>
         <label class="hour"${org}>$/hour <input type="number" min="0" step="1" data-p="${i}" data-f="hourValue" value="${p.hourValue ?? ''}" placeholder="${result ? Number(result.timeValueUsdPerHour.toPrecision(3)) : ''}"></label>
-        <label class="hour"${org}>Hours of work a year <input type="number" min="0" step="50" data-p="${i}" data-f="hoursPerYear" value="${p.hoursPerYear ?? ''}" placeholder="${child ? 0 : placeDefault('hoursPerYear') || 1800}"></label>
+        <label class="hour"${org}>Hours of work a year <input type="number" min="0" step="50" data-p="${i}" data-f="hoursPerYear" value="${p.hoursPerYear ?? ''}" placeholder="${defaultWorkHours(p)}"></label>
         <label class="hour"${org}>Surviving past superintelligence, in years of work <input type="number" min="0" step="any" data-p="${i}" data-f="survivalYears" value="${p.survivalYears || ''}" placeholder="0"></label>
         <label class="hour"${own}>A year in full health, a QALY ($) <input type="number" min="0" step="1000" data-p="${i}" data-f="qalyUsd" value="${p.qalyUsd ?? ''}" placeholder="${DATA.parameters['personal.qalyUsd']}"></label>
         <label class="hour"${own}>Surviving past superintelligence, in QALYs <input type="number" min="0" step="any" data-p="${i}" data-f="survivalQalys" value="${p.survivalQalys ?? ''}" placeholder="${DATA.parameters[`personal.survivalQalys.${p.age}`]}"></label>
@@ -3760,6 +3869,43 @@ const CONSEQUENCE_LABEL = { power: 'No grid electricity', gas: 'No piped gas', w
 const SEVERITY_NAME = { mild: 'Mild', typical: 'Typical', severe: 'Severe', extreme: 'Extreme' };
 // A scenario's id in words: "regionalGrid" as "Regional grid".
 const scenarioName = (id) => { const t = String(id).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
+// Each live cause has the same four columns. Its headline probability changes
+// with the reader's settings, its conditional outcomes do not.
+const causeIds = Object.keys(DATA.hazards).filter(id => DATA.hazards[id].simple);
+const expandedCauses = new Set(causeIds.slice(0, 1));
+function causeDetails(id, probability) {
+  const h = DATA.hazards[id], c = h.chance;
+  const label = esc(HAZARD_LABEL(id)), color = barClass(id);
+  const duration = d => d >= 10 ? Math.round(d) : Number(d.toPrecision(2));
+  const rows = Object.entries(h.windows).map(([key, x]) => [CONSEQUENCE_LABEL[key] || key, x.pOccur, x.days]);
+  rows.push(['Too ill or injured to work', h.illness.chance, h.illness]);
+  const row = ([name, p, days]) => `<tr>
+    <th scope="row">${esc(name)}</th>
+    <td><div class="cause-share"><span class="cause-track" aria-hidden="true"><i class="${color}"${p ? '' : ' hidden'} style="width:${100 * p}%"></i></span>${pct(p)}%</div></td>
+    <td>${duration(days.p50)}</td><td>${duration(days.p90)}</td>
+  </tr>`;
+  const key = (causeIds.indexOf(id) + 1) % 10;
+  return `<details class="cause cause-report" data-cause="${id}"${expandedCauses.has(id) ? ' open' : ''}>
+    <summary aria-keyshortcuts="${key}" title="Toggle this cause with ${key} while a cause heading has focus">
+      <i class="cause-dot ${color}" aria-hidden="true"></i>
+      <span>${label}</span><b id="chance-${id}">${colText(id, probability)}</b>
+    </summary>
+    <div class="cause-content">
+      ${h.definition ? `<p class="cause-def">${esc(h.definition)}</p>` : ''}
+      <div class="cause-facts">
+        <div><span>Chance before superintelligence</span><strong>${pct(c.best)}% <small>best estimate</small></strong><small>${pct(c.lo)}% optimistic · ${pct(c.hi)}% pessimistic</small></div>
+        <div><span>Risk of death if it occurs</span><strong>${pct(h.death)}%</strong><small>Healthy adults under 60</small></div>
+        <div><span>Average savings lost if it occurs</span><strong>${pct(h.savingsLost)}%</strong><small>Rankings use separate dollar estimates</small></div>
+      </div>
+      <h4>Consequences if the event occurs</h4>
+      <p class="cause-key">Chance of each disruption for someone who hasn’t prepared. Durations apply to those affected. One in ten disruptions lasts longer than the last column shows.</p>
+      <table class="cause-table outcomes" aria-label="Consequences of ${label}">
+        <thead><tr><th scope="col">Consequence</th><th scope="col">Chance</th><th scope="col">Typical days</th><th scope="col">Bad case (days)</th></tr></thead>
+        <tbody>${rows.sort((a, b) => b[1] - a[1]).map(row).join('')}</tbody>
+      </table>
+    </div>
+  </details>`;
+}
 function causesPanel() {
   const box = $('causes');
   if (!box) return;
@@ -3768,19 +3914,10 @@ function causesPanel() {
   const days = (x) => { const d = mid(x); return d >= 10 ? Math.round(d) : Number(d.toPrecision(2)); };
   const share = (x) => `${pct(mid(x))}%`;
   const range = (q, f) => `${f(q.lo)} to ${f(q.hi)}`;
-  const simple = (id) => {
-    const h = DATA.hazards[id], c = h.chance;
-    const row = (label, p, d) => `<tr><td>${esc(label)}</td><td>${pct(p)}%</td><td>${days(d.p50)}</td><td>${days(d.p90)}</td></tr>`;
-    const rows = Object.entries(h.windows).map(([w, x]) => [x.pOccur, row(CONSEQUENCE_LABEL[w] || w, x.pOccur, x.days)]);
-    rows.push([h.illness.chance, row('Too ill or injured to work', h.illness.chance, h.illness)]);
-    return `<div class="cause"><h3>${esc(HAZARD_LABEL(id))}</h3>
-      ${h.definition ? `<p class="cause-def">${esc(h.definition)}</p>` : ''}
-      <p>Chance before superintelligence: ${pct(c.best)}% at the middle of the slider, ${pct(c.lo)}% at the optimistic end and ${pct(c.hi)}% at the pessimistic end. If it happens, it kills ${pct(h.death)}% of healthy adults under 60 and costs ${pct(h.savingsLost)}% of savings on average (not counted).</p>
-      <div class="table-wrap"><table class="cause-table"><thead><tr><th>If it happens, what a person who has not prepared goes without</th><th>Chance</th><th>Typical days</th><th>Days in a bad case (one in ten is longer)</th></tr></thead><tbody>${rows.sort((a, b) => b[0] - a[0]).map((x) => x[1]).join('')}</tbody></table></div></div>`;
-  };
-  box.innerHTML = Object.keys(DATA.hazards).filter((id) => DATA.hazards[id].window && (DATA.hazards[id].profile || DATA.hazards[id].simple)).map((id) => {
+  const heading = causeIds.length ? '<div class="cause-index"><span>Cause</span><span>Chance at your settings</span></div>' : '';
+  box.innerHTML = heading + Object.keys(DATA.hazards).filter((id) => DATA.hazards[id].window && (DATA.hazards[id].profile || DATA.hazards[id].simple)).map((id) => {
     const base = DATA.hazards[id];
-    if (base.simple) return simple(id);
+    if (base.simple) return causeDetails(id, live[id]?.p ?? 0);
     const h = { ...base, ...((base.byLocation || {})[settings.location] || {}) };
     const lines = [];
     const c = chanceOf(id);
@@ -4012,6 +4149,10 @@ function drawSurvival() {
 // ranked again when they let go.
 function follow() {
   moveColumns(Object.keys(moving));
+  for (const [id, chance] of Object.entries(moving)) {
+    const label = $('chance-' + id);
+    if (label) label.textContent = colText(id, chance);
+  }
   drawLosses();
   drawSurvival();
 }
@@ -4640,6 +4781,15 @@ const letGo = (ev) => {
 $('controls').addEventListener('pointerup', letGo);
 $('controls').addEventListener('pointercancel', letGo);
 $('controls').addEventListener('keydown', (ev) => {
+  if (ev.target.matches('.cause-report > summary') && /^[0-9]$/.test(ev.key) && !ev.altKey && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey) {
+    const report = $('causes').querySelectorAll('.cause-report')[(Number(ev.key) + 9) % 10];
+    if (report) {
+      ev.preventDefault();
+      report.open = !report.open;
+      report.querySelector('summary').focus();
+    }
+    return;
+  }
   const col = ev.target.classList && ev.target.classList.contains('stick') && ev.target.closest('[data-col]');
   const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 5, PageDown: -5, Home: -1000, End: 1000 }[ev.key];
   if (!col || !by) return;
@@ -4675,7 +4825,15 @@ $('controls').addEventListener('click', (ev) => {
     changed();
   }
 });
-$('controls').addEventListener('toggle', () => {
+$('controls').addEventListener('toggle', (ev) => {
+  const id = ev.target.dataset.cause;
+  if (id) {
+    if (!ev.target.hasAttribute('data-tour-cause')) {
+      if (ev.target.open) expandedCauses.add(id); else expandedCauses.delete(id);
+    }
+    fit();
+    return;
+  }
   if (tour.showingCauses || !!settings.showCauses === $('cause-panel').open) return;
   settings.showCauses = $('cause-panel').open;
   save();
