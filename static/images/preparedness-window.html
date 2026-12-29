@@ -373,16 +373,17 @@ body.dark .tour-track { background: #405067; }
 
 .field.spending input { width: 108px; }
 .combined-values > .field { max-width: 425px; }
-.weighted-hours, #combined-exchange, #combined-time, #combined-survival { margin-top: 12px; }
-.weighted-hours span, .survival-pairs > div > span:first-child { font-weight: 600; margin-right: 12px; }
-.survival-pairs > div { display: grid; grid-template-columns: 1fr 2fr 3fr; max-width: 860px; gap: 8px; margin-top: 8px; }
-.survival-pairs b { display: block; }
+#combined-prices h3 { margin: 20px 0 6px; }
+.worths { max-width: 760px; }
+.worths tbody th { padding: 8px 4px; border-bottom: 1px solid #828da833; font-size: 13px; font-weight: 400; text-transform: none; color: inherit; }
+.worths td { padding: 8px 4px; border-bottom-color: #828da833; }
+.worths .who th { padding-top: 16px; font-weight: 600; }
+@container (max-width: 430px) {
+  .worths th, .worths td, .worths tbody th { font-size: 11px; padding-left: 2px; padding-right: 2px; }
+  .worths thead th { font-size: 10px; }
+}
 .combined-sources { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,185px),1fr)); gap: 12px; margin: 12px 0; font-size: 13px; }
 .combined-sources > div { padding-left: 10px; border-left: 2px solid #89ade3; }
-@media (max-width: 600px) {
-  .survival-pairs > div { grid-template-columns: 1fr 1fr; }
-  .survival-pairs > div > span:first-child { grid-column: 1 / -1; }
-}
 
 /* Keep the label, input and unit together across household sizes. */
 .panel.people, .panel.combined-values { padding: 16px; container-type: inline-size; }
@@ -406,9 +407,6 @@ body.dark .people .meta, body.dark .combined-values .meta { color: #adb7c4; }
 .worth .prow .who { grid-column: 1/-1; color: inherit; overflow-wrap: anywhere; }
 .worth .prow .hour { display: grid; gap: 6px; white-space: normal; min-width: 0; }
 .worth .pv { margin-top: 9px; white-space: pre-line; line-height: 1.6; }
-.weighted-hours > div, .survival-pairs > div { padding: 8px 0; border-bottom: 1px solid #828da833; }
-.weighted-hours span { display: inline-block; min-width: 96px; }
-#combined-survival { margin-top: 18px; }
 #output td.r .sub { font-size: 11px; opacity: .75; white-space: nowrap; }
 @container (max-width: 590px) {
   .worth .person .prow, .worth .person .prow:has(.hour[hidden]) { grid-template-columns: minmax(0,1fr); }
@@ -3429,7 +3427,7 @@ function valueSteps(mode) {
     ['.mode', 'Why count the two dollars equally?', '<p>Imagine you could move a dollar between your spending and your donations. If either use mattered more to you, you’d have a reason to move it. If you’ve freely chosen the balance that suits you best, the next dollar should be worth about the same either way.</p><p>Combined uses this assumption to add the value of the work you protect to what you’d pay to protect your household’s welfare. Your usual donation percentage doesn’t determine this trade-off.</p>'],
     ['#impactWeight', 'How much do you value the impact of your work?', `<p>How much of your own money would you give up to preserve the good an hour of work does? At 100% you’d pay the full donation equivalent. At 0% the list matches Personal.</p><p>At your setting of <b>${weightPercent()}%</b>, here’s how Combined values an hour of work.</p><p>${each(p => `${rateText(workPrice(p))} × ${weightPercent()}% = <b>${rateText(workPrice(p)*impactWeight(settings))}</b>`)}</p>`],
     ['#combined-time', 'How much does preparing cost in time?', hourPriceStep(hour, fromWork)],
-    ['#combined-survival', 'What if the battery saves a life?', '<p>Until superintelligence arrives, the model counts both the life the person gets to live and the work they can do for others.</p><p>Compare the two estimates for the years afterwards. Combined adds the value of the person’s future contributions from Impartial, weighted by your percentage, to the value of their future well-being from Personal. The chance of existential catastrophe reduces both.</p>'],
+    ['#combined-survival', 'What if the battery saves a life?', '<p>Until superintelligence arrives, the model counts both the life the person gets to live and the work they can do for others.</p><p>The last row gives the value of the years afterwards. Combined adds the value of the person’s future contributions from Impartial, weighted by your percentage, to the value of their future well-being from Personal. The chance of existential catastrophe reduces both.</p>'],
     ['.mode', 'How does Combined count money saved?', `<p>If preparing prevents a $1,000 loss, your answers imply you could keep ${whole(1000*(1-share))} for your household and donate ${whole(1000*share)}. Combined counts <b>$1,000</b> in savings altogether. Any split gives the same total.</p>`],
   ];
 }
@@ -4086,46 +4084,39 @@ function hourPrices(weight = impactWeight(settings)) {
   return rows.length ? rows : [{ name: '', own, work: 0 }];
 }
 const alike = (rows, key) => rows.every((r) => r[key] === rows[0][key]);
-function hourPriceText(weight) {
-  const rows = hourPrices(weight), [first] = rows, share = `${Number((100 * workShare()).toFixed(2))}%`, all = (r) => `<b>${rateText(cents(r.own + r.work))}</b>`;
-  if (!alike(rows, 'work')) return `An hour of preparation costs ${rows.map((r) => `${all(r)} for ${esc(r.name)}`).join(' and ')}: ${rateText(first.own)} of their own time, plus the impact of the ${share} that would have been work. What you share is charged at the lowest rate among those who work.`;
-  return `An hour of preparation costs ${all(first)}${first.work > 0 ? `: ${rateText(first.own)} of your own time, plus ${rateText(cents(first.work))} of impact because ${share} of it would have been work.` : ' of your own time.'}`;
-}
-// The trade that the reader's prices imply between the two halves of the list:
-// the work of a member that is worth as much as a year of their life in full
-// health.
-const spanText = (years) => {
-  const months = Math.round(12 * years);
-  return years >= 2 ? `${Math.round(years).toLocaleString('en-US')} years` : months > 12 ? `${Number(years.toFixed(1))} years` : months === 12 ? 'one year' : months > 1 ? `${months} months` : months === 1 ? 'one month' : 'less than a month';
-};
-function exchangeText(weight) {
-  const rows = settings.people.flatMap((p, i) => {
-    const hour = weight * workPrice(p), year = hoursOfWork(p);
-    return hour > 0 && year > 0 && qalyOf(p) > 0 ? [{ name: personName(p, i), hours: qalyOf(p) / hour, years: qalyOf(p) / hour / year }] : [];
-  });
-  if (!rows.length) return '';
-  const hours = (r) => `<b>${Math.round(r.hours).toLocaleString('en-US')} hours</b>`;
-  const text = alike(rows, 'hours') && alike(rows, 'years')
-    ? `One more year in full health is worth as much to you as ${hours(rows[0])} of your work, about ${spanText(rows[0].years)} of it.`
-    : `One more year in full health is worth as much as ${rows.map((r) => `${hours(r)} of work for ${esc(r.name)} (about ${spanText(r.years)} of it)`).join(' and ')}.`;
-  return `<div id="combined-exchange">${text}</div>`;
+// What Combined takes things to be worth, for each member: to others (their
+// work, at the weight the reader gives it) and to the household (health, life
+// and time). These are the values the list uses, so the last row is what is
+// left after the chance of an existential catastrophe.
+function memberWorths(p, weight) {
+  const hours = hoursOfWork(p), hour = workPrice(p) * weight, qaly = qalyOf(p), survive = survivingOf(p);
+  const quality = DATA.parameters[`personal.yearQuality.${p.age}`], own = ownPrice('ownHourUsd');
+  const years = Number(p.survivalYears) || 0, yearHours = hours || placeDefault('hoursPerYear');
+  const kept = 1 - (settings.catastropheChance || 0);
+  const percent = (x) => `${Number((100 * x).toFixed(2))}%`, count = (x) => Number(x).toLocaleString('en-US');
+  const weighted = weight === 1 ? '' : ` This is ${percent(weight)} of the ${rateText(workPrice(p))} of good it does, the weight you chose.`;
+  const chance = kept < 1 ? `, less the ${percent(1 - kept)} chance of an existential catastrophe` : '';
+  const rows = [];
+  if (hours > 0) rows.push({ id: 'work', label: 'An hour of work', others: hour, own: null, text: rateText,
+    help: `The donation that would do as much good as an hour of this person’s work.${weighted}` });
+  if (p.age !== 'child') rows.push({ id: 'time', label: 'An hour spent preparing', others: hours > 0 ? workShare() * hour : 0, own, text: rateText,
+    help: `To you: your price for an hour of your own time.${hours > 0 ? ` To others: the good lost because ${percent(workShare())} of the hour would have been work.` : ''}` });
+  rows.push({ id: 'year', label: 'A year of life before superintelligence', others: hours * hour, own: quality * qaly, text: whole,
+    help: `${hours > 0 ? `To others: ${count(hours)} hours of work at ${rateText(cents(hour))}. ` : ''}To you: ${quality} of a year in full health, the average at this age, at ${whole(qaly)} per year in full health.` });
+  rows.push({ id: 'survival', label: 'Living past superintelligence', others: years * yearHours * hour * kept, own: survive * qaly * kept, text: whole,
+    help: `To others: ${count(years)} ${years === 1 ? 'year' : 'years'} of work${years > 0 ? `, at ${whole(yearHours * hour)} a year` : ''}. To you: ${count(survive)} years in full health (QALYs) at ${whole(qaly)}. ${chance ? `Both figures are shown${chance}.` : 'Both assume there is no existential catastrophe.'}` });
+  return rows;
 }
 
 function combinedPrices(weight = impactWeight(settings)) {
-  const person = (p, i) => `<span>${esc(personName(p, i))}</span>`;
-  const work = settings.people.map((p,i) => `<div>${person(p,i)} <b>${rateText(workPrice(p) * weight)}/hour</b> from ${rateText(workPrice(p))} of impact</div>`).join('');
-  const survival = settings.people.map((p,i) => {
-    const years = p.survivalYears || 0, hours = hoursOfWork(p);
-    const impact = years * workPrice(p) * weight * (hours || placeDefault('hoursPerYear'));
-    const q = survivingOf(p);
-    return `<div>${person(p,i)}<span>${years} ${years === 1 ? 'year' : 'years'} of work <b>${whole(impact)}</b></span><span>${q} QALYs at ${whole(qalyOf(p))} <b>${whole(q*qalyOf(p))}</b></span></div>`;
-  }).join('');
-  return `<div class="weighted-hours">${work}</div>
-    ${exchangeText(weight)}
-    <div id="combined-time">${hourPriceText(weight)}</div>
-    <div id="combined-survival"><h3>Surviving past superintelligence</h3>
-      <div class="meta">Each person’s contribution to others and their own welfare, assuming no existential catastrophe. The list reduces both by ${Number(((settings.catastropheChance || 0)*100).toFixed(2))}%.</div>
-      <div class="survival-pairs">${survival}</div></div>`;
+  const many = settings.people.length > 1;
+  const cell = (r, x) => `<td class="r">${x > 0 ? r.text(cents(x)) : '–'}</td>`;
+  const groups = settings.people.map((p, i) => `<tbody>${many ? `<tr class="who"><th colspan="4" scope="rowgroup">${esc(personName(p, i))}</th></tr>` : ''}${memberWorths(p, weight).map((r) =>
+    `<tr${i === 0 ? ` id="combined-${r.id}"` : ''} data-help="${esc(r.help)}" tabindex="0"><th scope="row">${r.label}</th>${cell(r, r.others)}${cell(r, r.own)}<td class="r"><b>${r.text(cents((r.others || 0) + (r.own || 0)))}</b></td></tr>`).join('')}</tbody>`).join('');
+  const risk = settings.catastropheChance || 0;
+  return `<h3>What the list takes things to be worth</h3>
+    <div class="table-wrap"><table class="worths"><thead><tr><th></th><th class="r" scope="col">To others</th><th class="r" scope="col">To you</th><th class="r" scope="col">Total</th></tr></thead>${groups}</table></div>
+    <div class="meta">Living past superintelligence ${risk ? `includes your ${Number((100 * risk).toFixed(2))}% chance of an existential catastrophe.` : 'assumes there is no existential catastrophe.'}${alike(hourPrices(weight), 'work') ? '' : ' Time spent preparing what you share is charged at the lowest rate among those who work.'}</div>`;
 }
 
 function controls() {
