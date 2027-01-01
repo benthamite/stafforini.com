@@ -33,14 +33,13 @@ those files and runs two serial phases:
 
 - **Papers** (articles and chapters): `paper-fetch get` by DOI, or by title and
   first author, within the budget group's allowance. A job the tool leaves for
-  a browser, including the slow copy offered when fast downloads are spent,
+  a browser, 
   runs at once through `paper-fetch browse`. No agent takes part: the tool
   checks that the file matches the work. The driver stages the file with the
   entry's `langid`, or the language its text shows when the entry has none.
 - **Books** (books and edited volumes): one Codex worker per entry, with a
-  20-minute limit. The driver first runs Anna's Archive search in paper-fetch's
-  browser and names the saved page in the worker's input, because Chromium
-  cannot start inside the worker's sandbox.
+  20-minute limit. The worker reviews public leads and catalogue candidates from
+  paper-fetch. No browser or membership preflight is needed for a book.
 
 A second launchd trigger runs the same batch driver with `--new-entries` when the
 personal bibliography files change. Its first scan records the existing keys.

@@ -8,8 +8,7 @@ runs two phases, each bounded and serial:
   that the file matches the work; a job it leaves for a browser runs through
   `paper-fetch browse`. No agent reviews them.
 - Books (books, edited volumes): one agent worker per book acquires, reviews
-  and selects a PDF. The driver runs Anna's Archive search for it beforehand,
-  because the worker's sandbox cannot launch a browser.
+  and selects a PDF. Discovery includes public sources and local catalogue candidates.
 
 Both stop at `staged`: nothing here touches the bibliography or Pablo's
 running Emacs. Emacs attaches staged PDFs itself (`ebib-extras-pdf-queue-drain'
