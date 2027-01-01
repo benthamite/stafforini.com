@@ -99,9 +99,6 @@ def job(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(batch, "adapter", lambda: inspection)
     monkeypatch.setattr(batch, "agent_environment", lambda account: {})
-    monkeypatch.setattr(batch, "annas_search", lambda book, attempt: {
-        "query": book["key"], "status": "ok", "html": str(attempt / "search.html")})
-    monkeypatch.setattr(batch, "keep_member_key_cached", lambda seconds: None)
     # No test reaches the real downloader or its browser.
     monkeypatch.setattr(batch, "paper_fetch", lambda *a, **kw: pytest.fail("paper-fetch called"))
     config = {**batch.load_config(), "prune": False}
@@ -884,20 +881,7 @@ def test_paper_fetch_without_json_is_a_tool_failure(monkeypatch):
         batch.paper_fetch(["browse", "--preflight"], 10)
 
 
-def test_broken_browser_fails_the_run_before_the_worker_starts(job, monkeypatch, capsys):
-    args, inspection, state = job
-
-    def broken(book, attempt):
-        raise RuntimeError("paper-fetch browse failed (exit 1): Chromium did not start")
-
-    monkeypatch.setattr(batch, "annas_search", broken)
-    monkeypatch.setattr(batch, "run_agent", lambda *a, **kw: pytest.fail("Worker launched"))
-    assert batch.main(cli_args(args)) == 1
-    assert "Chromium did not start" in capsys.readouterr().err
-    assert batch.read_state(args.state_dir / "state.json")["books"]["Alpha"]["status"] == "error"
-
-
-def test_worker_input_names_the_search_page_and_budget_group(job, monkeypatch):
+def test_worker_input_needs_no_archive(job, monkeypatch):
     args, inspection, state = job
     seen = []
 
@@ -907,52 +891,7 @@ def test_worker_input_names_the_search_page_and_budget_group(job, monkeypatch):
 
     monkeypatch.setattr(batch, "run_agent", worker)
     assert batch.execute(args, inspection, state) == 0
-    assert seen[0]["annas_search"]["status"] == "ok" and seen[0]["budget_group"] == "personal"
-
-
-def test_member_key_is_kept_cached_for_each_sandboxed_worker(job, monkeypatch):
-    args, inspection, state = job
-    order = []
-    monkeypatch.setattr(batch, "keep_member_key_cached", lambda seconds: order.append(seconds))
-
-    def worker(command, prompt, attempt, timeout, env):
-        order.append("worker")
-        batch.write_json(attempt / "result.json", result_for(attempt))
-
-    monkeypatch.setattr(batch, "run_agent", worker)
-    assert batch.execute(args, inspection, state) == 0
-    assert order == [args.timeout + 600, "worker"]
-
-
-@pytest.mark.parametrize("reply", [
-    lambda arguments, timeout: (8, {"status": "transient", "reason": "member key read failed (rate limit)"}),
-    lambda arguments, timeout: (_ for _ in ()).throw(RuntimeError("paper-fetch annas-key failed (exit 2)")),
-])
-def test_unreadable_member_key_is_reported_without_stopping_the_book(monkeypatch, capsys, reply):
-    monkeypatch.setattr(batch, "paper_fetch", reply)
-    batch.keep_member_key_cached(4200)
-    assert "may be unreadable in the worker" in capsys.readouterr().err
-
-
-def test_readable_member_key_is_requested_for_the_workers_lifetime(monkeypatch, capsys):
-    calls = []
-    monkeypatch.setattr(batch, "paper_fetch",
-                        lambda arguments, timeout: calls.append(arguments) or (0, {"status": "ok"}))
-    batch.keep_member_key_cached(4200.0)
-    assert calls == [["annas-key", "--cached-for", 4200]] and capsys.readouterr().err == ""
-
-
-def test_annas_search_uses_the_isbn_and_reports_a_captcha_as_a_limitation(tmp_path, monkeypatch):
-    calls = []
-    replies = {"browse": (0, {"status": "ok", "searches": [{"status": "needs-person"}]})}
-    monkeypatch.setattr(batch, "paper_fetch", paper_tool(replies, calls))
-    found = batch.annas_search({"key": "K", "isbn": "978-0-262-03384-8", "title": "T"}, tmp_path)
-    assert calls[0][:3] == ["browse", "--annas-search", "9780262033848"]
-    assert found["status"] == "needs-person" and found["html"] == ""
-    replies["browse"] = (0, {"status": "ok", "searches": [{"status": "error", "error": "boom"}]})
-    with pytest.raises(RuntimeError, match="search failed"):
-        batch.annas_search({"key": "K", "isbn": "", "title": "T", "author": "Doe, J."}, tmp_path)
-    assert calls[1][2] == "T Doe"
+    assert "annas_search" not in seen[0] and seen[0]["budget_group"] == "personal"
 
 
 def metadata_deferral(job, monkeypatch):

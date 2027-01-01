@@ -582,6 +582,8 @@ def paper_outcome(args, inspection, paper, attempt):
         entries = report.get("jobs") or []
         if entries:
             status, file = entries[0].get("status"), entries[0].get("file") or ""
+            if status == "unavailable" and reason == "incomplete-search":
+                status = "transient"
             reason = f"Browser job: {status}" + (f"; before it, {reason}" if reason else "")
         elif status == "needs-browser":
             status, reason = "transient", report.get("message") or "The browser job did not run"
@@ -683,46 +685,6 @@ def fetch_papers(args, inspection, state, papers, deadline):
     return 1 if failures else 0
 
 
-def annas_search(book, attempt):
-    """Save Anna's Archive search page for BOOK in paper-fetch's own browser.
-
-    The worker's sandbox cannot launch a browser, so the driver runs this step
-    and names the page and its exact query in the worker's input. A browser
-    that cannot run raises, which fails the batch. A CAPTCHA or a slow site is
-    this book's limitation and is passed on as such.
-    """
-    isbn = re.sub(r"[^0-9Xx]", "", plain(book.get("isbn")).split(",")[0].split(" ")[0])
-    query = isbn or " ".join(filter(None, (plain(book.get("title")), first_surname(book.get("author")))))
-    _, report = paper_fetch(["browse", "--annas-search", query, "--out", attempt / "annas-search",
-                             "--lock-wait", 600, "--json"], 900)
-    searches = report.get("searches") or []
-    entry = searches[0] if searches else {"status": report.get("status") or "transient"}
-    if searches and entry.get("status") not in {"ok", "needs-person", "transient", "quota"}:
-        raise RuntimeError(f"Anna's Archive search failed in the browser: {json.dumps(entry)[:1000]}")
-    return {"query": query, "status": entry.get("status") if searches else "transient",
-            "html": entry.get("file") or "", "results": entry.get("results"),
-            "incomplete": entry.get("incomplete")}
-
-
-def keep_member_key_cached(seconds):
-    """Let a sandboxed worker read the Anna's Archive key for SECONDS.
-
-    paper-fetch reads that key through the credential cache. A read of an
-    expired entry writes the cache, which the worker's sandbox forbids, so the
-    worker's download fails and the run with it (1 Dec 2026). The driver, which
-    is not sandboxed, has paper-fetch refresh an entry that would expire while
-    the worker runs. A failure here is only reported: a book that needs no
-    member download is unaffected, and one that does still fails visibly.
-    """
-    try:
-        code, report = paper_fetch(["annas-key", "--cached-for", int(seconds)], 60)
-        problem = report.get("reason") or f"exit {code}" if code else ""
-    except Exception as exc:
-        problem = str(exc)
-    if problem:
-        print(f"Anna's Archive key may be unreadable in the worker: {problem[:500]}", file=sys.stderr)
-
-
 def review_books(args, inspection, state, books, deadline):
     """Run one worker per book; stop at the first error."""
     env = agent_environment(args.config["codex_account"])
@@ -752,9 +714,8 @@ def review_books(args, inspection, state, books, deadline):
                 "book": book, "identity": identity(book),
                 "bibliography": book.get("bibliography") or str(args.bibs[0]),
                 "attempt": str(attempt), "budget_group": args.config["budget_group"],
-                "annas_search": annas_search(book, attempt)})
+            })
             (attempt / "prompt.md").write_text(prompt)
-            keep_member_key_cached(args.timeout + 600)
             run_agent(command, prompt, attempt, args.timeout, env)
             result = json.loads((attempt / "result.json").read_text())
             validate_result(result, book, attempt, inspection)
@@ -982,9 +943,6 @@ def preflight(args):
     code, browser = paper_fetch(["browse", "--preflight"], 30)
     if code:
         raise ValueError(f"paper-fetch's browser is not ready: {browser.get('problems')}")
-    code, key = paper_fetch(["annas-key", "--preflight"], 30)
-    if code:
-        raise ValueError(f"paper-fetch cannot read the Anna's Archive key: {key.get('problems')}")
     worker_permission_flags()
     for name in ("download-missing-pdfs-task.md", "download-missing-pdfs-result.schema.json"):
         if not (SCRIPT_DIR / name).is_file():

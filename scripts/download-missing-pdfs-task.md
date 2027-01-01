@@ -37,17 +37,9 @@ Record the verified document language in `selection.json` instead of setting it.
 
 Run autonomously. Review means YOUR inspection, not human approval. Use the
 shared paper-fetch book-* operations for candidate discovery, staging, page
-rendering and hash-bound selection. Pass `--budget-group` with the input's
-`budget_group` to every `book-stage` call. A `quota` status means the download
-allowance is spent: defer the book, saying so. A `blocked` status is an error.
-
-You cannot launch a browser, and must not try: the driver has already run
-Anna's Archive search in its own browser. The input's `annas_search` gives its
-`query`, `status` and, when the status is `ok`, the saved page `html`. To
-include it, set the target's `query` to exactly that query and pass
-`--annas-search-html` with that file to `book-candidates`. With any other
-status (`needs-person`, `transient`), go on without Anna's search and record
-that limitation; it is not an error and not a reason to look for a browser. Search official/publisher/archive sources
+rendering and hash-bound selection. Do not launch a browser or use Anna’s Archive.
+Use the local Z-Library catalogue and LibGen through paper-fetch.
+Search official/publisher/archive sources
 when appropriate; register their files in the same candidate inventory. Reuse
 the existing tools, not ad-hoc download clients. You can view rendered images.
 Inspect title/copyright, contents, representative interior and ending pages.
